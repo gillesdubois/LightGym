@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useDialog } from "./useDialog";
+import { useState } from "react";
 import { ACTIVITY_TYPES, type ActivityType, isPaced, paceLabel } from "../lib/activities";
 import { todayISO } from "../lib/dates";
 import { toast } from "../lib/device";
@@ -14,11 +15,7 @@ export default function ActivitySheet({ date, onClose }: { date?: string; onClos
   const [dist, setDist] = useState("");
   const [note, setNote] = useState("");
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useDialog(onClose);
 
   const add = () => {
     const durationMin = dur ? parseFloat(dur.replace(",", ".")) : undefined;
@@ -36,7 +33,7 @@ export default function ActivitySheet({ date, onClose }: { date?: string; onClos
 
   return (
     <div className="sheet-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div className="sheet" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="sheet-title">
         <div className="row between">
           <h3 id="sheet-title">{t.activity.sheetTitle}</h3>
           <button type="button" className="btn sm ghost" onClick={onClose}>{t.common.close}</button>

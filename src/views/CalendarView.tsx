@@ -1,3 +1,4 @@
+import Tabs from "../components/Tabs";
 import { useMemo, useState } from "react";
 import type { Nav } from "../App";
 import { Chip, SessionBody, useTemplates } from "../components/common";
@@ -6,8 +7,8 @@ import { isCycling } from "../lib/activities";
 import { addDays, DAYS, dayLabel, ddmm, ddmmyyyy, fromISO, mondayOf, MONTHS, pad, todayISO, toISO, weekday } from "../lib/dates";
 import { toast } from "../lib/device";
 import { useT } from "../lib/i18n";
-import { bestOf } from "../lib/parse";
-import { type ExerciseIndex, fillWeekFromProgram, hasTraining, indexExercises, isEmpty, pendingPlanOn } from "../lib/sessions";
+import { loadKey, progressPoints, unitsOf, type Metric, type ProgressPoint, type Side } from "../lib/progress";
+import { type ExerciseIndex, fillWeekFromProgram, hasTraining, indexExercises, isEmpty, pendingPlanOn, resolveAlias } from "../lib/sessions";
 import { type Data, type Session, update } from "../lib/store";
 
 export default function CalendarView({ data, nav, initialDate }: { data: Data; nav: Nav; initialDate: string | null }) {
@@ -15,11 +16,9 @@ export default function CalendarView({ data, nav, initialDate }: { data: Data; n
   const [mode, setMode] = useState<"cal" | "ex">("cal");
   return (
     <div className="stack">
-      <div className="seg" role="tablist" aria-label={t.history.viewLabel}>
-        <button type="button" role="tab" aria-selected={mode === "cal"} onClick={() => setMode("cal")}>{t.history.calendar}</button>
-        <button type="button" role="tab" aria-selected={mode === "ex"} onClick={() => setMode("ex")}>{t.history.exercises}</button>
-      </div>
+      <Tabs label={t.history.viewLabel} items={[{ id: "cal", label: t.history.calendar }, { id: "ex", label: t.history.exercises }]} value={mode} onChange={setMode}>
       {mode === "cal" ? <Calendar data={data} nav={nav} initialDate={initialDate} /> : <Exercises data={data} />}
+      </Tabs>
     </div>
   );
 }
@@ -83,7 +82,7 @@ function Calendar({ data, nav, initialDate }: { data: Data; nav: Nav; initialDat
         <div className="cal-grid cal-head" aria-hidden="true">
           {DAYS[t.lang].initial.map((d, i) => <span key={i}>{d}</span>)}
         </div>
-        <div className="cal-grid" role="grid" aria-label={t.history.daysLabel}>
+        <div className="cal-grid" role="group" aria-label={t.history.daysLabel}>
           {cells.map((date, i) => {
             if (!date) return <span key={i} />;
             const list = byDate.get(date) ?? [];
@@ -150,12 +149,14 @@ function Calendar({ data, nav, initialDate }: { data: Data; nav: Nav; initialDat
 
 /* ---------- Exercices ---------- */
 
-function Sparkline({ points }: { points: number[] }) {
+function Sparkline({ points }: { points: ProgressPoint[] }) {
   if (points.length < 2) return null;
   const w = 120, h = 34, padY = 4;
-  const min = Math.min(...points), max = Math.max(...points);
+  const min = Math.min(...points.map(p => p.value)), max = Math.max(...points.map(p => p.value));
+  const dates = points.map(p => Date.parse(p.date));
+  const first = Math.min(...dates), dateSpan = Math.max(...dates) - first || 1;
   const span = max - min || 1;
-  const xy = points.map((p, i) => [(i / (points.length - 1)) * (w - 6) + 3, h - padY - ((p - min) / span) * (h - padY * 2)]);
+  const xy = points.map((p, i) => [((dates[i] - first) / dateSpan) * (w - 6) + 3, h - padY - ((p.value - min) / span) * (h - padY * 2)]);
   const d = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
   const [lx, ly] = xy[xy.length - 1];
   return (
@@ -171,26 +172,27 @@ function Exercises({ data }: { data: Data }) {
   const t = useT();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
-  const index = useMemo(() => indexExercises(data.sessions), [data.sessions]);
+  const index = useMemo(() => indexExercises(data.sessions, data.aliases), [data.sessions, data.aliases]);
   const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   const list = index.filter((i) => norm(i.name).includes(norm(q.trim())));
   const current = open ? index.find((i) => i.key === open) : null;
 
-  if (current) return <ExerciseDetail item={current} onBack={() => setOpen(null)} />;
+  if (current) return <ExerciseDetail key={current.key} item={current} onBack={() => setOpen(null)} />;
 
   return (
     <>
+      <AliasManager data={data} />
       <input className="field" id="ex-search" type="search" placeholder={t.history.search} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t.history.search} />
       {!index.length && <p className="small">{t.history.emptyIndex}</p>}
       <div className="ex-list">
         {list.map((i) => {
           const lastE = i.entries[i.entries.length - 1];
-          const pts = i.entries.map((e) => bestOf(e.values)).filter((x): x is number => x !== null).slice(-10);
+          const pts = progressPoints(i.entries, { metric: "best", side: "all", load: loadKey(lastE.load), unit: unitsOf([lastE])[0] ?? "" }).slice(-10);
           return (
             <button key={i.key} type="button" className="ex-row" onClick={() => setOpen(i.key)}>
               <span className="ex-row-main">
                 <b>{i.name}</b>
-                <span className="small mono">{t.history.sessionsCount(i.entries.length)} · {ddmm(lastE.date)} · {lastE.values.map((v) => v.txt).join(",")}</span>
+                <span className="small mono">{t.history.sessionsCount(new Set(i.entries.map(e => e.sessionId)).size)} · {ddmm(lastE.date)} · {lastE.load ?? t.enhancements.noLoad} · {lastE.values.map((v) => v.txt).join(",")}</span>
               </span>
               <Sparkline points={pts} />
             </button>
@@ -204,22 +206,41 @@ function Exercises({ data }: { data: Data }) {
 function ExerciseDetail({ item, onBack }: { item: ExerciseIndex; onBack: () => void }) {
   const t = useT();
   const entries = [...item.entries].reverse();
-  const pts = item.entries.map((e) => bestOf(e.values)).filter((x): x is number => x !== null);
+  const e = t.enhancements;
+  const [metric, setMetric] = useState<Metric>("best");
+  const [side, setSide] = useState<Side>("all");
+  const [unit, setUnit] = useState(() => unitsOf(item.entries.slice(-1))[0] ?? "");
+  const [load, setLoad] = useState(() => loadKey(item.entries.at(-1)?.load ?? null));
+  const units = unitsOf(item.entries);
+  const loads = [...new Set(item.entries.map(e => loadKey(e.load)))];
+  const pts = progressPoints(item.entries, { metric, side, unit, load });
+  const numbers = pts.map(p => p.value);
+  const unitLabel = unit || e.reps;
   return (
     <>
       <button type="button" className="btn sm ghost start" onClick={onBack}>{t.history.back}</button>
       <section className="card">
         <h2 className="h2">{item.name}</h2>
+        <div className="grid2">
+          <label className="lbl">{e.metric}<select className="field" value={metric} onChange={event => setMetric(event.target.value as Metric)}><option value="best">{e.best}</option><option value="total">{e.total}</option></select></label>
+          <label className="lbl">{e.load}<select className="field" value={load} onChange={event => setLoad(event.target.value)}>{loads.map(l => <option key={l} value={l}>{l ? `${l} kg` : e.noLoad}</option>)}</select></label>
+          <label className="lbl">{e.unit}<select className="field" value={unit} onChange={event => setUnit(event.target.value)}>{units.map(u => <option key={u} value={u}>{u || e.reps}</option>)}</select></label>
+          <label className="lbl">{e.side}<select className="field" value={side} onChange={event => setSide(event.target.value as Side)}><option value="all">{e.allSides}</option><option value="left">{e.left}</option><option value="right">{e.right}</option></select></label>
+        </div>
+        <p className="small">{e.chartHint}</p>
+        {item.entries.some(entry => entry.values.some(v => v.kind === "pair")) && <p className="small">{e.pairHint}</p>}
         <div className="row between">
-          <span className="small">{t.history.since(item.entries.length, ddmmyyyy(item.entries[0].date))}</span>
+          <span className="small">{t.history.since(new Set(item.entries.map(e => e.sessionId)).size, ddmmyyyy(item.entries[0].date))}</span>
           <Sparkline points={pts.slice(-20)} />
         </div>
         {pts.length > 0 && (
           <span className="small">
-            {t.history.best} <b className="mono">{Math.max(...pts)}</b> · {t.history.avgBest} <span className="mono">{(pts.reduce((a, b) => a + b, 0) / pts.length).toLocaleString(t.locale, { maximumFractionDigits: 1 })}</span>
+            {metric === "best" ? t.history.best : e.total} <b className="mono">{Math.max(...numbers)} {unitLabel}</b> · {metric === "best" ? t.history.avgBest : e.metric} <span className="mono">{(numbers.reduce((a, b) => a + b, 0) / numbers.length).toLocaleString(t.locale, { maximumFractionDigits: 1 })} {unitLabel}</span>
           </span>
         )}
       </section>
+      {pts.length === 0 && <p className="small">{e.noPoints}</p>}
+      {pts.length > 0 && <section className="card"><table className="progress-table"><caption>{metric === "best" ? e.best : e.total} · {unitLabel}</caption><thead><tr><th>{t.session.date}</th><th>{e.metric}</th><th>{e.load}</th></tr></thead><tbody>{pts.slice(-20).map((p, i) => <tr key={i}><td>{ddmmyyyy(p.date)}</td><td>{p.value.toLocaleString(t.locale, { maximumFractionDigits: 2 })} {unitLabel}</td><td>{p.load || e.noLoad}</td></tr>)}</tbody></table></section>}
       <div className="card hist">
         {entries.map((e, i) => (
           <div key={i} className="hist-row">
@@ -233,4 +254,29 @@ function ExerciseDetail({ item, onBack }: { item: ExerciseIndex; onBack: () => v
       </div>
     </>
   );
+}
+
+
+function AliasManager({ data }: { data: Data }) {
+  const t = useT();
+  const e = t.enhancements;
+  const rawIndex = indexExercises(data.sessions);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const name = (key: string) => rawIndex.find(i => i.key === key)?.name ?? key;
+  return <details className="card">
+    <summary>{e.aliases}</summary>
+    <p className="small">{e.aliasHint}</p>
+    <div className="grid2">
+      <label className="lbl">{e.aliasFrom}<select className="field" value={from} onChange={event => setFrom(event.target.value)}><option value="">—</option>{rawIndex.map(i => <option key={i.key} value={i.key}>{i.name}</option>)}</select></label>
+      <label className="lbl">{e.aliasTo}<select className="field" value={to} onChange={event => setTo(event.target.value)}><option value="">—</option>{rawIndex.filter(i => i.key !== from).map(i => <option key={i.key} value={i.key}>{i.name}</option>)}</select></label>
+    </div>
+    <button type="button" className="btn sm" disabled={!from || !to || from === to} onClick={() => {
+      const target = resolveAlias(to, data.aliases);
+      if (target === from || resolveAlias(from, data.aliases) === target) { toast(e.aliasCycle); return; }
+      update(d => { d.aliases[from] = target; });
+      setFrom(""); setTo("");
+    }}>{e.link}</button>
+    {Object.entries(data.aliases).map(([source, target]) => <div key={source} className="row between"><span className="small">{name(source)} → {name(target)}</span><button type="button" className="btn sm ghost" onClick={() => update(d => { delete d.aliases[source]; })}>{e.unlink}</button></div>)}
+  </details>;
 }

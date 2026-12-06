@@ -1,12 +1,16 @@
+import Tabs from "../components/Tabs";
 import { useMemo, useState } from "react";
+import BackupStatus from "../components/BackupStatus";
+import WeeklyReview from "../components/WeeklyReview";
 import { Confirm, LineView, Rich, activityTypeLabel } from "../components/common";
-import { addDays, DAYS, dayLabel, ddmm, ddmmyyyy, isoWeek, mondayOf, todayISO } from "../lib/dates";
+import { addDays, DAYS, dayLabel, ddmm, ddmmyyyy, isoWeek, mondayOf, todayISO, toISO } from "../lib/dates";
 import { copyText, downloadText, toast } from "../lib/device";
+import { resetAllTimers } from "../lib/timers";
 import { useT } from "../lib/i18n";
 import { type ImportResult, parseImport } from "../lib/importer";
 import { EXAMPLE_PROGRAM, parseProgram } from "../lib/program";
 import { allMarkdown, applyImport, buildPrompt, type ImportChoice, isEmpty, sessionLines, weekMarkdown } from "../lib/sessions";
-import { type Data, type LangSetting, migrate, replaceAll, requestPersistence, uid, update } from "../lib/store";
+import { type Data, type LangSetting, clearDraft, getRecovery, migrate, readBackup, replaceAll, requestPersistence, saveRecovery, uid, update, useDraft } from "../lib/store";
 
 export type ToolSection = "bilan" | "import" | "programme" | "sauvegarde" | "reglages";
 
@@ -16,16 +20,13 @@ export default function ToolsView({ data, section, setSection }: { data: Data; s
   const t = useT();
   return (
     <div className="stack">
-      <div className="subnav" role="tablist" aria-label={t.tabs.outils}>
-        {SECTIONS.map((id) => (
-          <button key={id} type="button" role="tab" aria-selected={section === id} onClick={() => setSection(id)}>{t.tools.sections[id]}</button>
-        ))}
-      </div>
+      <Tabs label={t.tabs.outils} className="subnav" items={SECTIONS.map(id => ({ id, label: t.tools.sections[id] }))} value={section} onChange={setSection}>
       {section === "bilan" && <Review data={data} />}
       {section === "import" && <Import data={data} />}
       {section === "programme" && <Program data={data} />}
       {section === "sauvegarde" && <Backup data={data} />}
       {section === "reglages" && <Settings data={data} />}
+      </Tabs>
     </div>
   );
 }
@@ -45,15 +46,14 @@ function Review({ data }: { data: Data }) {
 
   return (
     <>
+      <WeeklyReview data={data} monday={monday} />
       <div className="weeknav">
         <button type="button" className="btn sm ghost" onClick={() => setMonday(addDays(monday, -7))} aria-label={t.common.prevWeek}>‹</button>
         <div className="weeknav-label"><b>{t.common.weekOf(ddmm(monday))}</b><span className="mono small">{t.common.weekNum(isoWeek(monday))}</span></div>
         <button type="button" className="btn sm ghost" onClick={() => setMonday(addDays(monday, 7))} aria-label={t.common.nextWeek}>›</button>
       </div>
-      <div className="seg" role="tablist" aria-label={r.exportType}>
-        <button type="button" role="tab" aria-selected={mode === "prompt"} onClick={() => setMode("prompt")}>{r.promptTab}</button>
-        <button type="button" role="tab" aria-selected={mode === "md"} onClick={() => setMode("md")}>{r.mdTab}</button>
-      </div>
+      <Tabs label={r.exportType} items={[{ id: "prompt", label: r.promptTab }, { id: "md", label: r.mdTab }]} value={mode} onChange={setMode}>
+
 
       {mode === "prompt" && (
         <section className="card">
@@ -94,6 +94,7 @@ function Review({ data }: { data: Data }) {
           {mode === "md" && <button type="button" className="btn ghost" onClick={() => downloadText("lightgym-history.md", allMarkdown(data, t.lang))}>{r.allHistory}</button>}
         </div>
       </section>
+      </Tabs>
     </>
   );
 }
@@ -103,7 +104,7 @@ function Review({ data }: { data: Data }) {
 function Import({ data }: { data: Data }) {
   const t = useT();
   const im = t.tools.import;
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft("import", "");
   const [result, setResult] = useState<ImportResult | null>(null);
   const [choices, setChoices] = useState<ImportChoice[]>([]);
 
@@ -130,6 +131,7 @@ function Import({ data }: { data: Data }) {
 
   const run = () => {
     if (!result) return;
+    if (choices.includes("replace") && !saveRecovery()) { toast(t.enhancements.recoveryFailed); return; }
     let added = 0;
     update((d) => { added = applyImport(d, result.days, choices); });
     toast(im.done(added));
@@ -214,7 +216,7 @@ function Import({ data }: { data: Data }) {
 function Program({ data }: { data: Data }) {
   const t = useT();
   const pg = t.tools.program;
-  const [draft, setDraft] = useState(data.programText);
+  const [draft, setDraft] = useDraft("program", data.programText);
   const parsed = useMemo(() => parseProgram(draft, data.settings), [draft, data.settings]);
   const dirty = draft !== data.programText;
 
@@ -224,10 +226,11 @@ function Program({ data }: { data: Data }) {
         <Rich as="p" html={pg.intro} />
         <textarea className="field mono" id="program" rows={16} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={EXAMPLE_PROGRAM[t.lang]} aria-label={pg.label} />
         <div className="row">
-          <button type="button" className="btn primary" disabled={!dirty} onClick={() => { update((d) => { d.programText = draft; }); toast(pg.saved); }}>{pg.save}</button>
-          {dirty && <button type="button" className="btn ghost" onClick={() => setDraft(data.programText)}>{pg.revert}</button>}
+          <button type="button" className="btn primary" disabled={!dirty} onClick={() => { update((d) => { d.programText = draft; delete d.drafts.program; }); toast(pg.saved); }}>{pg.save}</button>
+          {dirty && <button type="button" className="btn ghost" onClick={() => clearDraft("program")}>{pg.revert}</button>}
           {!draft.trim() && <button type="button" className="btn ghost" onClick={() => setDraft(EXAMPLE_PROGRAM[t.lang])}>{pg.fromExample}</button>}
         </div>
+        {dirty && <span className="small">{t.enhancements.draftSaved}</span>}
         <details>
           <summary>{pg.syntaxTitle}</summary>
           <ul className="small help">{pg.syntax.map((h) => <Rich key={h} as="li" html={h} />)}</ul>
@@ -263,16 +266,20 @@ function Backup({ data }: { data: Data }) {
   const [error, setError] = useState<string | null>(null);
   const count = data.sessions.filter((s) => !isEmpty(s)).length;
 
-  const exportJson = () => downloadText(`lightgym-${todayISO()}.json`, JSON.stringify(data, null, 2), "application/json");
+  const recovery = getRecovery();
+  const safeReplace = (next: Data) => {
+    if (!saveRecovery()) { toast(t.enhancements.recoveryFailed); return false; }
+    resetAllTimers();
+    replaceAll(next);
+    return true;
+  };
 
-  const readBackup = async (files: FileList | null) => {
+  const readBackupFile = async (files: FileList | null) => {
     setError(null);
     const f = files?.[0];
     if (!f) return;
     try {
-      const raw = JSON.parse(await f.text());
-      if (!raw || typeof raw !== "object" || !Array.isArray(raw.sessions)) throw new Error();
-      setPending(migrate(raw));
+      setPending(readBackup(JSON.parse(await f.text())));
     } catch {
       setError(bk.invalid);
     }
@@ -297,9 +304,9 @@ function Backup({ data }: { data: Data }) {
         <p>{bk.intro}</p>
         <span className="small mono">{bk.summary(count, !!data.programText.trim())}</span>
         <div className="row">
-          <button type="button" className="btn primary" onClick={exportJson}>{bk.export}</button>
+          <BackupStatus data={data} />
           <label className="btn file" htmlFor="backup-file">{bk.restore}
-            <input id="backup-file" type="file" accept=".json,application/json" onChange={(e) => { void readBackup(e.target.files); e.target.value = ""; }} />
+            <input id="backup-file" type="file" accept=".json,application/json" onChange={(e) => { void readBackupFile(e.target.files); e.target.value = ""; }} />
           </label>
         </div>
         {error && <div className="warn">{error}</div>}
@@ -309,12 +316,18 @@ function Backup({ data }: { data: Data }) {
             <span className="small">{bk.mergeHelp}</span>
             <div className="row">
               <button type="button" className="btn primary" onClick={merge}>{bk.merge}</button>
-              <Confirm label={bk.replaceAll} confirmLabel={bk.replaceConfirm} className="btn ghost danger" onConfirm={() => { replaceAll(pending); setPending(null); toast(bk.replaced); }} />
+              <Confirm label={bk.replaceAll} confirmLabel={bk.replaceConfirm} className="btn ghost danger" onConfirm={() => { if (safeReplace(pending)) { setPending(null); toast(bk.replaced); } }} />
               <button type="button" className="btn ghost" onClick={() => setPending(null)}>{t.common.cancel}</button>
             </div>
           </div>
         )}
       </section>
+      {recovery && <section className="card">
+        <span className="blk-label">{t.enhancements.recovery}</span>
+        <span className="small mono">{ddmmyyyy(toISO(new Date(recovery.at)))} · {recovery.data.sessions.length} {t.history.sessions}</span>
+        <p className="small">{t.enhancements.recoveryHint}</p>
+        <Confirm label={t.enhancements.restoreRecovery} confirmLabel={t.enhancements.recoveryConfirm} className="btn sm" onConfirm={() => { if (safeReplace(recovery.data)) toast(bk.replaced); }} />
+      </section>}
       <section className="card">
         <span className="blk-label">{bk.keepTitle}</span>
         <p className="small">{bk.keepHelp}</p>
@@ -328,7 +341,7 @@ function Backup({ data }: { data: Data }) {
       <section className="card">
         <span className="blk-label">{bk.danger}</span>
         <div className="row">
-          <Confirm label={bk.wipe} confirmLabel={bk.wipeConfirm} className="btn ghost danger" onConfirm={() => { replaceAll(migrate({ settings: data.settings })); toast(bk.wiped); }} />
+          <Confirm label={bk.wipe} confirmLabel={bk.wipeConfirm} className="btn ghost danger" onConfirm={() => { if (safeReplace(migrate({ settings: data.settings }))) toast(bk.wiped); }} />
         </div>
       </section>
     </>
@@ -343,7 +356,7 @@ function Settings({ data }: { data: Data }) {
   const s = data.settings;
   const setNum = (k: "defaultRest" | "skillRest" | "targetMinutes", v: string) => {
     const n = parseInt(v, 10);
-    if (!Number.isFinite(n) || n < 0) return;
+    if (!Number.isFinite(n) || n < (k === "targetMinutes" ? 1 : 0)) return;
     update((d) => { d.settings[k] = n; });
   };
   return (

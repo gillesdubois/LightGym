@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { fmtClock } from "../lib/dates";
 import { keepScreenOn, unlockAudio } from "../lib/device";
 import { useT } from "../lib/i18n";
@@ -29,6 +30,11 @@ export default function GuidedBlock({ guidedKey, block, heading, onComplete }: {
   const steps = guidedSteps(block);
   const mine = guided.key === guidedKey;
   const busy = guided.key !== null && !mine;
+  useEffect(() => {
+    if (!mine) return;
+    guided.onDone = onComplete;
+    return () => { if (guided.onDone === onComplete) guided.onDone = null; };
+  }, [mine, onComplete]);
 
   if (!mine) {
     return (
@@ -85,7 +91,7 @@ export default function GuidedBlock({ guidedKey, block, heading, onComplete }: {
         <button type="button" className="btn" onClick={() => jumpGuided(1)}>{g.skip}</button>
       </div>
       <div className="row between">
-        <button type="button" className="btn sm" onClick={finishGuided}>{g.finish}</button>
+        <button type="button" className="btn sm" onClick={() => finishGuided()}>{g.finish}</button>
         <button type="button" className="btn sm ghost danger" onClick={cancelGuided}>{g.stop}</button>
       </div>
     </div>

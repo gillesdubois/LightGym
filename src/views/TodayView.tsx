@@ -1,5 +1,7 @@
 import type { Nav } from "../App";
 import { SessionBody, useTemplates } from "../components/common";
+import BackupStatus, { backupDue } from "../components/BackupStatus";
+import WeeklyReview from "../components/WeeklyReview";
 import PlanCard from "../components/PlanCard";
 import { isCycling } from "../lib/activities";
 import { addDays, dayLabel, mondayOf, todayISO } from "../lib/dates";
@@ -58,6 +60,7 @@ export default function TodayView({ data, nav }: { data: Data; nav: Nav }) {
   return (
     <div className="stack">
       <p className="small mono">{weekLine}</p>
+      {backupDue(data) && <section className="card"><BackupStatus data={data} /></section>}
 
       {live && (
         <section className="card live-card">
@@ -111,6 +114,7 @@ export default function TodayView({ data, nav }: { data: Data; nav: Nav }) {
         </section>
       )}
 
+      <WeeklyReview data={data} monday={monday} />
       <section className="card">
         <span className="blk-label">{t.today.upcoming}</span>
         {upcoming.length ? (

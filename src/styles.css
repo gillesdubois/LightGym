@@ -481,7 +481,7 @@ pre.out {
 }
 .up-row:last-child { border-bottom: 0; }
 .up-title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-.tpl[aria-checked="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.tpl[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .m-plan { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 
 /* ---------- Séance : un bloc à la fois ---------- */
@@ -512,3 +512,19 @@ pre.out {
 .guided-time.paused { color: var(--muted); }
 .guided-controls { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 8px; }
 .guided-controls .btn { padding-inline: 6px; }
+
+/* Session assistance and comparable progress. */
+.tab-panel { min-width: 0; }
+.tab-panel[hidden] { display: none; }
+.last-performance { display: grid; gap: .25rem; padding: .65rem; border-left: 2px solid var(--accent); overflow-wrap: anywhere; }
+.set-timer { padding: .75rem; border: 1px solid var(--line); border-radius: 12px; }
+.set-timer .field { max-width: 10rem; }
+.progress-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.progress-table caption { text-align: left; font-weight: 600; padding-bottom: .75rem; }
+.progress-table th, .progress-table td { text-align: left; padding: .5rem .3rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.entry { grid-template-columns: minmax(0, 1fr) auto; }
+.entry > .field { grid-column: 1 / -1; }
+.entry > .field { min-width: 5rem; }
+details > .grid2 { margin-top: .75rem; }
+
+@media (max-width: 420px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

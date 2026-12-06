@@ -44,7 +44,9 @@ The app reads the exercise name, load, number of sets, target range and your res
 **During a session**
 - One block at a time: the current exercise stays in focus and the app moves to the next block once its sets are logged.
 - Logging a set starts the rest timer, with 3-2-1 beeps and a vibration at the end.
-- A hold timer measures a plank or a front lever and fills in the value for you.
+- For timed sets such as `Plank 3x [30s]` or `Front lever 5x [8-12s]`, a countdown starts after a three-second preparation. Adjust the duration, pause or resume, then use the measured time and confirm the set. A stopwatch is also available. Each timed exercise in a superset has its own control.
+- The active block shows the previous performance, including its load, target and date.
+- Adapt the load, variation, targets, sets or rest during a session. Logged sets keep their original parameters; remaining sets become a new block. Updating a selected program block is a separate, explicit action. Earlier sets can be corrected directly.
 - Timed blocks (yoga, a mobility routine) run step by step on their own, with cues, side switches and the time actually spent logged at the end.
 - "Bonus" blocks can be skipped with one tap when time runs short.
 - The screen stays awake while you train, so you don't unlock your phone between sets.
@@ -55,13 +57,19 @@ The app reads the exercise name, load, number of sets, target range and your res
 
 **Afterwards**
 - The calendar shows done sessions, activities and distances alongside what is planned.
-- Each exercise has its own history and curve; supersets are split into their two exercises.
+- Each exercise has its own history and curve; supersets are split into their two exercises. Filter by load, unit and side, and choose best set or session total. Minutes and clock notation are converted to seconds for comparisons; graph spacing follows the dates.
+- Link exercise aliases to combine their history, or remove a link to separate it again. Variations in parentheses stay distinct by default.
+- A weekly review compares completed sessions, exercise sets and logged duration with the previous week, alongside remaining planned blocks. An optional Easy / Normal / Hard rating adds context to a session.
 - Bulk import takes weeks of notes pasted as they are, with a preview before anything is saved.
 - A week exports to Markdown (Obsidian-friendly), or to a review prompt ready to paste into an AI assistant, with your context, program and progress.
 
 ## Your data stays with you
 
-There is no account, no server and no tracking. Everything is stored in your device's browser. You can export and restore a JSON backup from Tools → Backup, which is also how you move between devices.
+There is no account, no server and no tracking. Everything is stored in your device's browser. You can export and restore a JSON backup from Tools → Backup, which is also how you move between devices. The app records the last export request and shows a reminder after at least five saved sessions when no export is recorded or the last one is at least seven days old. Check that the downloaded file is safely stored.
+
+Backups are validated before restoration. Before replacement, erasure or an import that replaces sessions, the app keeps one local recovery copy, available in Tools → Backup. This copy protects against mistakes; an external JSON file is still needed if the browser clears its storage.
+
+Program drafts, import text and unfinished session inputs survive navigation and reloading. Rest, interval, guided-block and set timers retain their timestamps on this device. An elapsed countdown waits for you to use and confirm its result; it never logs a set automatically. Browser suspension or a closed app can prevent sounds from playing at the scheduled time; elapsed time catches up when the app returns.
 
 On iPhone or iPad, open the app in Safari, then Share → Add to Home Screen. It then opens full screen and works offline, and Safari no longer clears its data after 7 days without a visit.
 
@@ -140,7 +148,7 @@ Requires Node.js 20 or later.
 ```bash
 npm install
 npm run dev      # http://localhost:5173
-npm test         # parser tests (notes and program)
+npm test         # parsers, backups, progress, timers and initial view rendering
 npm run build    # type check and production build into dist/
 ```
 
@@ -154,4 +162,6 @@ The app is a static site. On [Vercel](https://vercel.com), import the repository
 
 - Dates are always day first (`05/10` is 5 October), including in English.
 - There is no automatic sync between devices; the JSON backup is the way to move data.
-- Progress curves only count single values. A per-side value such as `4/4` is shown but not plotted.
+- Unlabelled per-side pairs such as `4/4` use first value = left, second value = right in the history filters. Explicit `L`/`R` or `G`/`D` labels avoid ambiguity.
+- Session duration is available for sessions started and finished in the app; older imports have no measured session duration.
+- Timer alerts depend on browser audio and background execution permissions.

@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { Nav, Preview } from "../App";
 import { ActivityLine, Chip, Confirm, LineView, useNow, useTemplates } from "../components/common";
+import AdaptBlock from "../components/AdaptBlock";
+import SetTimer from "../components/SetTimer";
 import GuidedBlock from "../components/GuidedBlock";
 import PlanCard from "../components/PlanCard";
 import { DAYS, dayLabel, fmtClock, todayISO } from "../lib/dates";
-import { beep, releaseScreen, toast, unlockAudio } from "../lib/device";
+import { releaseScreen, toast, unlockAudio } from "../lib/device";
 import { type Dict, useT } from "../lib/i18n";
 import { parseLine, parseTarget, parseValue } from "../lib/parse";
 import { type BlockDef, placeholderFor, timedSteps, timedTotal } from "../lib/program";
-import { isEmpty, moveSession, pendingPlanOn } from "../lib/sessions";
-import { type Block, type Data, getData, type Session, update } from "../lib/store";
-import { cancelGuided, guided, startRest, stopRest } from "../lib/timers";
+import { isEmpty, lastPerformance, moveSession, pendingPlanOn } from "../lib/sessions";
+import { type Block, type Data, getData, type Session, update, useDraft } from "../lib/store";
+import { cancelSessionTimers, cancelSetTimer, guided, setTimer, startRest, stopRest, useTimers } from "../lib/timers";
 
 export default function SessionView({ data, nav, session, preview, onBack }: {
   data: Data;
@@ -134,14 +136,17 @@ function targetsOf(b: Block) {
 }
 
 function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
+  useTimers();
   const t = useT();
   const live = s.status === "live";
-  const [inputs, setInputs] = useState<Record<string, string>>({});
-  const [hold, setHold] = useState<{ blockId: string; start: number } | null>(null);
-  const now = useNow(live || hold !== null);
-  const [free, setFree] = useState("");
-  const [editLines, setEditLines] = useState<string | null>(null);
-  const [focusId, setFocusId] = useState<string | null>(() => nextOpen(s.blocks));
+  const [inputs, setInputs] = useDraft<Record<string, string>>(`session:${s.id}:inputs`, {});
+  const now = useNow(live);
+  const [free, setFree] = useDraft(`session:${s.id}:free`, "");
+  const [editLines, setEditLines] = useDraft<string | null>(`session:${s.id}:edit`, null);
+  const [focusId, setFocusId] = useState<string | null>(() => {
+    const key = setTimer?.key ?? guided.key;
+    return key?.startsWith(`${s.id}:`) ? s.blocks.find(b => key.startsWith(`${s.id}:${b.id}`))?.id ?? nextOpen(s.blocks) : nextOpen(s.blocks);
+  });
   const blockRefs = useRef(new Map<string, HTMLElement>());
   const pendingScroll = useRef(false);
 
@@ -165,11 +170,12 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
       if (x) fn(x);
     });
 
-  const elapsed = s.startedAt ? (now - s.startedAt) / 1000 : 0;
+  const elapsed = s.startedAt ? ((s.finishedAt ?? now) - s.startedAt) / 1000 : 0;
   const target = data.settings.targetMinutes * 60;
   const total = s.blocks.length;
 
   const addSet = (blockId: string) => {
+    if (setTimer?.key.startsWith(`${s.id}:${blockId}:`)) return;
     unlockAudio();
     const idx = s.blocks.findIndex((x) => x.id === blockId);
     const b = s.blocks[idx];
@@ -196,6 +202,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
   const toggleSkip = (blockId: string) => {
     const idx = s.blocks.findIndex((x) => x.id === blockId);
     const b = s.blocks[idx];
+    if (setTimer?.key.startsWith(`${s.id}:${blockId}:`)) cancelSetTimer();
     patch((x) => { const y = x.blocks.find((z) => z.id === blockId)!; y.skipped = !y.skipped; });
     if (!b.skipped && focusId === blockId) {
       const after = s.blocks.map((x, i) => (i === idx ? { ...x, skipped: true } : x));
@@ -203,21 +210,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
     }
   };
 
-  const toggleHold = (blockId: string) => {
-    unlockAudio();
-    if (hold?.blockId === blockId) {
-      const secs = Math.max(0, Math.round((Date.now() - hold.start) / 1000));
-      setHold(null);
-      setInputs((m) => ({ ...m, [blockId]: `${secs}s` }));
-      beep(880, 0.15);
-      toast(t.session.holdDone(secs));
-    } else {
-      setHold({ blockId, start: Date.now() + 3000 });
-      beep(660, 0.1);
-    }
-  };
-
-  const stopGuidedHere = () => { if (guided.key?.startsWith(`${s.id}:`)) cancelGuided(); };
+  const stopGuidedHere = () => cancelSessionTimers(s.id);
 
   /** Fin d'un bloc minuté : on note le temps réel et on passe au bloc suivant. */
   const completeTimed = (blockId: string) => (seconds: number) => {
@@ -236,7 +229,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
     stopGuidedHere();
     update((d) => {
       const x = d.sessions.find((y) => y.id === s.id);
-      if (x) x.status = "done";
+      if (x) { x.status = "done"; x.finishedAt = Date.now(); }
       if (x && isEmpty(x)) d.sessions = d.sessions.filter((y) => y.id !== s.id);
       d.activeId = null;
     });
@@ -253,9 +246,11 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
 
   const freePreview = free.split("\n").map((l) => l.trim()).filter(Boolean);
   const allDone = total > 0 && s.blocks.every(isDone);
+  const timerBlock = setTimer?.key.startsWith(`${s.id}:`) ? s.blocks.find(b => setTimer!.key.startsWith(`${s.id}:${b.id}:`)) : null;
 
   return (
     <div className="stack">
+      {timerBlock && timerBlock.id !== focusId && <button type="button" className="btn" onClick={() => focus(timerBlock.id)}>{t.enhancements.timerReturn}</button>}
       <section className="card">
         {live && s.startedAt && s.date === todayISO() ? (
           <>
@@ -334,9 +329,9 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
         }
 
         const ph = placeholderFor(b);
-        const holdable = b.exos.length === 1 && /\d\s*s\b|sec/i.test(b.exos[0].target);
-        const holdLeft = hold?.blockId === b.id ? (now - hold.start) / 1000 : null;
+
         const simple = b.sets === 1 && b.rest === 0;
+        const timingHere = setTimer?.key.startsWith(`${s.id}:${b.id}:`) ?? false;
         return (
           <section key={b.id} ref={setRef} className="card blk focused" aria-current="step">
             <div className="row between">
@@ -352,6 +347,10 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
             {b.exos.map((e, j) => (
               <div key={j} className="pair big"><span>{e.name}</span>{e.target && <span className="target">{e.target}</span>}</div>
             ))}
+            {b.exos.map((exo, j) => {
+              const previous = lastPerformance(data, s, exo.name);
+              return previous ? <div key={`previous-${j}`} className="small last-performance"><b>{t.enhancements.lastTime} · {exo.name}</b><span>{dayLabel(previous.date, t.lang)} · {[previous.load, previous.targetTxt ? `[${previous.targetTxt}]` : null].filter(Boolean).join(" · ")} · {previous.values.map(v => `${v.side ? v.side + " " : ""}${v.txt}`).join(", ")}</span></div> : null;
+            })}
             <div className="row between">
               <div className="chips">{b.values.length ? chips : <span className="small">{t.session.noSet}</span>}</div>
               <span className="setcount">{b.values.length}/{b.sets}</span>
@@ -361,26 +360,33 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
                 className="field mono"
                 id={`in-${b.id}`}
                 aria-label={t.session.resultLabel(b.label)}
+                disabled={timingHere}
                 value={inputs[b.id] ?? ""}
                 placeholder={ph || t.session.valuePh}
                 autoComplete="off"
                 enterKeyHint="done"
                 onChange={(e) => setInputs((m) => ({ ...m, [b.id]: e.target.value }))}
-                onKeyDown={(e) => e.key === "Enter" && addSet(b.id)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) addSet(b.id); }}
               />
-              <button type="button" className="btn primary" onClick={() => addSet(b.id)}>{simple ? t.session.validate : t.session.logSet}</button>
+              <button type="button" className="btn primary" disabled={timingHere} onClick={() => addSet(b.id)}>{!(inputs[b.id] ?? "").trim() && ph ? t.enhancements.validateValue(ph) : simple ? t.session.validate : t.session.logSet}</button>
               <button type="button" className="btn ghost" disabled={!b.values.length} onClick={() => patch((x) => { x.blocks.find((y) => y.id === b.id)!.values.pop(); })}>{t.session.undo}</button>
             </div>
-            {holdable && (
-              <div className="row">
-                <button type="button" className={`btn sm ${holdLeft !== null ? "work" : ""}`} onClick={() => toggleHold(b.id)}>
-                  {holdLeft !== null ? t.session.holdStop : t.session.holdStart}
-                </button>
-                {holdLeft !== null && (
-                  <span className="mono big-inline">{holdLeft < 0 ? t.session.holdIn(Math.ceil(-holdLeft)) : `${Math.floor(holdLeft)} s`}</span>
-                )}
-              </div>
-            )}
+            {b.exos.map((exo, j) => {
+              const duration = parseTarget(exo.target);
+              return duration?.unit === "s" && duration.high > 0 ? <SetTimer key={`${j}:${exo.target}`} timerKey={`${s.id}:${b.id}:${j}`} seconds={duration.high} name={exo.name} onUse={seconds => setInputs(current => {
+                if (b.exos.length === 1) return { ...current, [b.id]: `${seconds}s` };
+                const values = (current[b.id] ?? "").split("/");
+                while (values.length < b.exos.length) values.push("");
+                values[j] = `${seconds}s`;
+                return { ...current, [b.id]: values.join("/") };
+              })} /> : null;
+            })}
+            <details>
+              <summary>{t.enhancements.editSets}</summary>
+              {b.values.map((value, j) => <label key={j} className="lbl">{t.enhancements.editSet(j + 1)}<input className="field mono" value={value} onChange={event => patch(x => { x.blocks.find(block => block.id === b.id)!.values[j] = event.target.value; })} /></label>)}
+            </details>
+            {live && !timingHere && <AdaptBlock block={b} sessionId={s.id} data={data} onApply={id => focus(id)} />}
+
           </section>
         );
       })}
@@ -431,6 +437,12 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
       </section>
 
       <section className="card">
+        {s.startedAt && s.finishedAt && <span className="small mono">{t.enhancements.duration} · {fmtClock(elapsed)}</span>}
+        <label className="lbl" htmlFor="s-effort">{t.enhancements.effort}
+          <select className="field" id="s-effort" value={s.effort ?? "none"} onChange={event => patch(x => { x.effort = event.target.value === "none" ? undefined : event.target.value as Session["effort"]; })}>
+            {(["none", "easy", "normal", "hard"] as const).map(key => <option key={key} value={key}>{t.enhancements.efforts[key]}</option>)}
+          </select>
+        </label>
         <label className="lbl" htmlFor="s-note">{t.session.note}
           <textarea className="field" id="s-note" value={s.note} placeholder={t.session.notePh} onChange={(e) => patch((x) => { x.note = e.target.value; })} />
         </label>
@@ -440,7 +452,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
             : <button type="button" className="btn primary" onClick={close}>{t.session.close}</button>}
           <Confirm label={t.session.delete} confirmLabel={t.session.deleteConfirm} onConfirm={() => {
             stopGuidedHere();
-            update((d) => { d.sessions = d.sessions.filter((y) => y.id !== s.id); d.activeId = null; });
+            update((d) => { d.sessions = d.sessions.filter((y) => y.id !== s.id); d.activeId = null; for (const key of Object.keys(d.drafts)) if (key.startsWith(`session:${s.id}:`)) delete d.drafts[key]; });
             stopRest();
             toast(t.session.deleted);
             nav.go("today");

@@ -6,6 +6,7 @@
 export interface Target {
   low: number;
   high: number;
+  unit?: string;
 }
 
 export interface Value {
@@ -37,12 +38,26 @@ export interface ParsedLine {
 const NUM = String.raw`\d+(?:[.,]\d+)?`;
 const toNum = (s: string) => parseFloat(s.replace(",", "."));
 
+/** Canonical units for comparisons and charts; the original text is retained. */
+export function canonicalUnit(unit: string): { unit: string; factor: number } {
+  const u = unit.toLowerCase();
+  if (/^(s|sec|secs|secondes?|seconds?|time)$/.test(u)) return { unit: "s", factor: 1 };
+  if (/^(min|mins|mn|minutes?)$/.test(u)) return { unit: "s", factor: 60 };
+  if (/^(h|heures?|hours?)$/.test(u)) return { unit: "s", factor: 3600 };
+  if (/^reps?$/.test(u)) return { unit: "", factor: 1 };
+  return { unit: u, factor: 1 };
+}
+const VALUE_UNIT = "seconds?|secondes?|secs?|s|minutes?|mins?|mn|heures?|hours?|h|km|kg|m|reps?";
 export function parseTarget(t: string | null | undefined): Target | null {
   if (!t) return null;
-  const range = t.match(new RegExp(`(${NUM})\\s*(?:-|–|à)\\s*(${NUM})`));
-  if (range) return { low: toNum(range[1]), high: toNum(range[2]) };
+  const clock = t.match(/^(\d+):(\d{2})(?:\s|$)/);
+  if (clock) { const n = Number(clock[1]) * 60 + Number(clock[2]); return { low: n, high: n, unit: "s" }; }
+  const u = canonicalUnit(t.match(new RegExp(`(?:${NUM})\\s*(${VALUE_UNIT})\\b`, "i"))?.[1] ?? "");
+  const meta = u.unit ? { unit: u.unit } : {};
+  const range = t.match(new RegExp(`(${NUM})\\s*(?:-|–|à|to)\\s*(${NUM})`));
+  if (range) return { low: toNum(range[1]) * u.factor, high: toNum(range[2]) * u.factor, ...meta };
   const one = t.match(new RegExp(NUM));
-  return one ? { low: toNum(one[0]), high: toNum(one[0]) } : null;
+  return one ? { low: toNum(one[0]) * u.factor, high: toNum(one[0]) * u.factor, ...meta } : null;
 }
 
 /** Classe une valeur par rapport à son objectif : haut de fourchette, sous l'objectif ou entre les deux. */
@@ -67,29 +82,32 @@ export function parseValue(token: string, target: Target | null = null, pairTarg
   }
   rest = rest.trim();
   let m: RegExpMatchArray | null;
-  if ((m = rest.match(new RegExp(`^(${NUM})\\s*(s|kg|m|km)?\\s*\\/\\s*(${NUM})\\s*(s|kg|m|km)?$`, "i")))) {
+  if ((m = rest.match(new RegExp(`^(${NUM})\\s*(${VALUE_UNIT})?\\s*\\/\\s*(${NUM})\\s*(${VALUE_UNIT})?$`, "i")))) {
     v.kind = "pair";
-    v.pair = [toNum(m[1]), toNum(m[3])];
-    v.txt = `${m[1]}${m[2] ?? ""}/${m[3]}${m[4] ?? ""}`;
+    v.txt = rest.replace(/\s/g, "");
+    v.pair = [1, 3].map((pos, i) => {
+      const targetUnit = pairTargets ? pairTargets[i]?.unit : target?.unit;
+      const u = canonicalUnit(m![pos + 1] ?? targetUnit ?? "");
+      return toNum(m![pos]) * u.factor;
+    }) as [number, number];
+    v.unit = canonicalUnit(m[2] ?? m[4] ?? target?.unit ?? "").unit;
     const scores = v.pair.map((n, i) => score(n, pairTargets ? pairTargets[i] ?? null : target));
     if (scores.every((x) => x !== null)) {
       v.cls = scores.every((x) => x === "top") ? "top" : scores.some((x) => x === "low") ? "low" : "";
     }
   } else if ((m = rest.match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/))) {
-    // Durée m:ss ou h:mm:ss (bloc minuté) : comparée en secondes.
     v.kind = "num";
-    v.num = (m[1] ? parseInt(m[1], 10) * 3600 : 0) + parseInt(m[2], 10) * 60 + parseInt(m[3], 10);
-    v.unit = "time";
+    v.num = (m[1] ? Number(m[1]) * 3600 : 0) + Number(m[2]) * 60 + Number(m[3]);
+    v.unit = "s";
     v.txt = rest;
-  } else if ((m = rest.match(new RegExp(`^(${NUM})\\s*(s|sec|secs|secondes?|min|km|m|kg|reps?)?$`, "i")))) {
-    v.kind = "num";
-    v.num = toNum(m[1]);
-    let unit = (m[2] ?? "").toLowerCase();
-    if (/^sec/.test(unit)) unit = "s";
-    if (/^rep/.test(unit)) unit = "";
-    v.unit = unit;
-    v.txt = m[1] + unit;
     v.cls = score(v.num, target) ?? "";
+  } else if ((m = rest.match(new RegExp(`^(${NUM})\\s*(${VALUE_UNIT})?$`, "i")))) {
+    v.kind = "num";
+    const u = canonicalUnit(m[2] ?? target?.unit ?? "");
+    v.num = toNum(m[1]) * u.factor;
+    v.unit = u.unit;
+    v.txt = m[1] + (m[2] ? m[2].toLowerCase().replace(/^sec(?:s|onde?s?|onds?)?$/, "s").replace(/^reps?$/, "") : "");
+    v.cls = !target?.unit || u.unit === target.unit ? score(v.num, target) ?? "" : "";
   } else {
     v.cls = "txt";
   }
@@ -116,7 +134,8 @@ export function parseLine(line: string): ParsedLine | null {
     raw: s, name: s, left: s, load: null, sets: null, targetTxt: null,
     target: null, pairTargets: null, values: [], note: null, free: false,
   };
-  const idx = s.indexOf(":");
+  let depth = 0;
+  const idx = [...s].findIndex(c => { if (c === "[") depth++; if (c === "]") depth--; return c === ":" && depth === 0; });
   if (idx === -1) {
     out.free = true;
     return out;
@@ -175,7 +194,6 @@ export function exerciseKey(name: string): string {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
-    .replace(/\(.*?\)/g, " ")
     .replace(new RegExp(`[+\\-]?\\s?${NUM}\\s*kg`, "g"), " ")
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
@@ -199,7 +217,11 @@ export function splitExercises(p: ParsedLine): ExerciseEntry[] {
       const target = targets.length === 2 ? parseTarget(targets[i]) : null;
       const values = p.values
         .filter((v) => v.kind === "pair")
-        .map((v) => parseValue(String(v.pair![i]) + (/s$/.test(v.txt.split("/")[i]) ? "s" : ""), target))
+        .map((v): Value | null => {
+          const token = v.txt.split("/")[i];
+          const original = parseValue(token, target);
+          return original ? { ...original, num: v.pair![i], kind: "num" as const, cls: score(v.pair![i], target) ?? "" } : null;
+        })
         .filter((x): x is Value => x !== null);
       return {
         name, key: exerciseKey(name), load, sets: p.sets,

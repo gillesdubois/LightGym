@@ -1,3 +1,5 @@
+import TimerReturnBanner from "./components/TimerReturnBanner";
+import { cancelSessionTimers } from "./lib/timers";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ActivitySheet from "./components/ActivitySheet";
 import PlanSheet from "./components/PlanSheet";
@@ -66,11 +68,12 @@ export default function App() {
   }, []);
 
   const startSession: Nav["startSession"] = useCallback((date, template, planId) => {
+    for (const previous of data.sessions.filter(s => s.status === "live")) cancelSessionTimers(previous.id);
     const s = createSession(date, template, "live", planId);
     update((d) => beginSession(d, s));
     void keepScreenOn();
     go("seance");
-  }, [go]);
+  }, [go, data.sessions]);
 
   const openSession: Nav["openSession"] = useCallback((id) => {
     update((d) => { d.activeId = id; });
@@ -122,6 +125,7 @@ export default function App() {
 
       {getSaveFailed() && <div className="banner">{t.saveFailed}</div>}
 
+      <TimerReturnBanner nav={nav} tab={tab} activeId={data.activeId} />
       <main className="view" ref={mainRef}>
         {tab === "today" && <TodayView data={data} nav={nav} />}
         {tab === "seance" && (
@@ -140,7 +144,7 @@ export default function App() {
 
       <RestBar />
 
-      <nav className="tabbar" aria-label="Navigation">
+      <nav className="tabbar" aria-label={t.enhancements.navigation}>
         {TABS.map((x) => (
           <button key={x.id} type="button" aria-current={tab === x.id ? "page" : undefined} onClick={() => go(x.id)}>
             <svg viewBox="0 0 24 24" aria-hidden="true">{x.icon}</svg>

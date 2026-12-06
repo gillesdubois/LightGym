@@ -20,6 +20,8 @@ export interface ExoDef {
 }
 
 export interface BlockDef {
+  sourceStart?: number;
+  sourceEnd?: number;
   label: string;
   tag?: "core" | "bonus";
   /** "timed" : toutes les lignes ont une durée, le bloc se déroule au minuteur. */
@@ -86,34 +88,40 @@ export function parseProgram(text: string, settings: ProgramSettings): { templat
   const templates: Template[] = [];
   const warnings: ProgramWarning[] = [];
   let tpl: Template | null = null;
-  let block: (BlockDef & { setsFixed: boolean; restFixed: boolean }) | null = null;
+  let block: (BlockDef & { setsFixed: boolean; restFixed: boolean; repeatedDuration?: boolean }) | null = null;
   // Suite de lignes minutées sans en-tête de bloc : elles forment un seul bloc minuté.
   let timedRun: BlockDef | null = null;
   let lastExo: ExoDef | null = null;
+  let cursor = 0;
 
   const closeBlock = () => {
     if (!tpl || !block) return;
     if (!block.exos.length) {
       warnings.push({ kind: "emptyBlock", block: block.label, template: tpl.name });
     } else {
-      if (block.exos.every((e) => e.seconds)) {
+      if (block.exos.every((e) => e.seconds) && !block.repeatedDuration) {
         block.kind = "timed";
         block.sets = 1;
         block.rest = 0;
         block.restFixed = true;
       } else if (block.kind !== "skill") block.kind = block.exos.length > 1 ? "superset" : "single";
       if (!block.restFixed) block.rest = block.kind === "skill" ? settings.skillRest : settings.defaultRest;
-      const { setsFixed: _s, restFixed: _r, ...def } = block;
-      tpl.blocks.push(def);
+      const { setsFixed: _s, restFixed: _r, repeatedDuration: _d, ...def } = block;
+      tpl.blocks.push({ ...def, sourceEnd: Math.max(def.sourceStart ?? 0, cursor - 1) });
     }
     block = null;
   };
 
-  for (const raw of text.split(/\r?\n/)) {
+  for (const [lineIndex, raw] of text.split(/\r?\n/).entries()) {
+    cursor = lineIndex;
     const line = raw.trim();
     // "> consigne" juste sous une ligne d'exercice ; ailleurs, c'est un commentaire.
     if (line.startsWith(">")) {
-      if (lastExo) lastExo.cue = [lastExo.cue, line.replace(/^>\s*/, "")].filter(Boolean).join(" ");
+      if (lastExo) {
+        lastExo.cue = [lastExo.cue, line.replace(/^>\s*/, "")].filter(Boolean).join(" ");
+        const owner = block ?? tpl?.blocks.at(-1);
+        if (owner) owner.sourceEnd = cursor;
+      }
       continue;
     }
     if (!line || line.startsWith("//")) continue;
@@ -162,27 +170,29 @@ export function parseProgram(text: string, settings: ProgramSettings): { templat
       const dur = parseDuration(target);
       const exo: ExoDef = dur ? { name, target, seconds: dur.seconds, perSide: dur.perSide } : { name, target };
       lastExo = exo;
-      if (!block && dur) {
+      if (!block && dur && sets === null && !tm) {
         // Ligne minutée hors bloc : elle rejoint la suite minutée en cours ou en ouvre une.
         if (!timedRun || tpl.blocks[tpl.blocks.length - 1] !== timedRun) {
-          timedRun = { label: tpl.title, kind: "timed", exos: [], sets: 1, rest: 0 };
+          timedRun = { sourceStart: cursor, sourceEnd: cursor, label: tpl.title, kind: "timed", exos: [], sets: 1, rest: 0 };
           tpl.blocks.push(timedRun);
         }
         timedRun.exos.push(exo);
+        timedRun.sourceEnd = cursor;
         continue;
       }
       timedRun = null;
       // Sans en-tête de bloc, chaque puce est son propre bloc, sans repos.
       const standalone = !block;
       if (!block) {
-        block = { label: name, kind: "single", exos: [], sets: sets ?? 1, rest: 0, setsFixed: true, restFixed: true };
+        block = { sourceStart: cursor, label: name, kind: "single", exos: [], sets: sets ?? 1, rest: 0, setsFixed: true, restFixed: true };
       }
       if (sets !== null && !block.setsFixed) {
         block.sets = sets;
         block.setsFixed = true;
       }
+      if (sets !== null || tm) block.repeatedDuration = true;
       block.exos.push(exo);
-      if (standalone) closeBlock();
+      if (standalone) { closeBlock(); tpl.blocks[tpl.blocks.length - 1].sourceEnd = cursor; }
       continue;
     }
 
@@ -196,6 +206,7 @@ export function parseProgram(text: string, settings: ProgramSettings): { templat
     const rest = parseRest(line);
     const setsMatch = line.match(/(\d+)\s*(?:tours?|s[ée]ries?|rounds?|sets?)\b/i);
     block = {
+      sourceStart: cursor,
       label,
       tag,
       kind: /skill|technique|technical/i.test(label) ? "skill" : "single",
@@ -206,6 +217,7 @@ export function parseProgram(text: string, settings: ProgramSettings): { templat
       restFixed: rest !== null,
     };
   }
+  cursor = text.split(/\r?\n/).length;
   closeBlock();
   for (const t of templates) if (!t.blocks.length) warnings.push({ kind: "emptyTemplate", template: t.name });
   return { templates: templates.filter((t) => t.blocks.length), warnings };
@@ -303,3 +315,19 @@ Circuit | 3 rounds | rest 1:00
 `;
 
 export const EXAMPLE_PROGRAM: Record<Lang, string> = { fr: EXAMPLE_FR, en: EXAMPLE_EN };
+
+
+/** Replace one explicitly selected program block, preserving all other text. */
+export function replaceProgramBlock(text: string, settings: ProgramSettings, templateId: string, index: number, block: BlockDef): string | null {
+  const original = parseProgram(text, settings).templates.find(t => t.id === templateId)?.blocks[index];
+  if (original?.sourceStart === undefined || original.sourceEnd === undefined) return null;
+  const clock = `${Math.floor(block.rest / 60)}:${String(block.rest % 60).padStart(2, "0")}`;
+  const lines = [`${block.label}${block.kind === "skill" && !/skill|technique|technical/i.test(block.label) ? " · skill" : ""}${block.tag ? ` · ${block.tag}` : ""} | ${block.sets} rounds | rest ${clock}`];
+  for (const e of block.exos) {
+    lines.push(block.kind === "timed" ? `- ${e.name} : ${e.target}` : `- ${e.name} ${block.sets}x${e.target ? ` [${e.target}]` : ""}`);
+    if (e.cue) lines.push(`> ${e.cue}`);
+  }
+  const source = text.split(/\r?\n/);
+  source.splice(original.sourceStart, original.sourceEnd - original.sourceStart + 1, ...lines, "");
+  return source.join("\n");
+}

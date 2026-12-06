@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { fmtClock } from "../lib/dates";
 import { isPaced, paceLabel } from "../lib/activities";
 import { type Dict, useT } from "../lib/i18n";
 import { allAtTop, parseLine, type ParsedLine, type Value } from "../lib/parse";
@@ -80,6 +81,7 @@ export function ActivityLine({ label, durationMin, distanceKm, type }: { label: 
 }
 
 export function SessionBody({ session }: { session: Session }) {
+  const t = useT();
   const lines = sessionLines(session);
   return (
     <>
@@ -89,6 +91,8 @@ export function SessionBody({ session }: { session: Session }) {
           {session.activities.map((a) => <ActivityLine key={a.id} {...a} />)}
         </div>
       )}
+      {session.startedAt && session.finishedAt && <span className="small">{t.enhancements.duration} · {fmtClock(Math.max(0, session.finishedAt - session.startedAt) / 1000)}</span>}
+      {session.effort && <span className="small">{t.enhancements.effort} · {t.enhancements.efforts[session.effort]}</span>}
       {session.note.trim() && <div className="note">{session.note}</div>}
     </>
   );

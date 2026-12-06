@@ -1,7 +1,7 @@
 import type { Activity } from "./activities";
 import { addDays, dayLabel, ddmm, type Lang, mondayOf } from "./dates";
 import type { ImportedDay } from "./importer";
-import { type ExerciseEntry, parseLine, splitExercises } from "./parse";
+import { type ExerciseEntry, exerciseKey, parseLine, splitExercises } from "./parse";
 import type { Template } from "./program";
 import { type Block, type Data, type PlanItem, type Session, uid } from "./store";
 
@@ -48,7 +48,7 @@ export function sessionsBetween(data: Data, from: string, to: string): Session[]
 /** Ouvre une séance en cours ; celles restées en cours sont terminées, ou retirées si elles sont vides. */
 export function beginSession(data: Data, s: Session): void {
   data.sessions = data.sessions.filter((x) => x.status !== "live" || !isEmpty(x));
-  for (const x of data.sessions) if (x.status === "live") x.status = "done";
+  for (const x of data.sessions) if (x.status === "live") { x.status = "done"; x.finishedAt = Date.now(); }
   data.sessions.push(s);
   data.activeId = s.id;
 }
@@ -102,16 +102,17 @@ export interface ExerciseIndex {
   entries: DatedExercise[];
 }
 
-export function indexExercises(sessions: Session[]): ExerciseIndex[] {
+export function indexExercises(sessions: Session[], aliases: Record<string, string> = {}): ExerciseIndex[] {
   const map = new Map<string, ExerciseIndex>();
   const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
   for (const s of sorted) {
     for (const e of exercisesOf(s)) {
       if (!e.key || !e.values.length) continue;
-      const item = map.get(e.key) ?? { key: e.key, name: e.name, entries: [] };
+      const key = resolveAlias(e.key, aliases);
+      const item = map.get(key) ?? { key, name: e.name, entries: [] };
       item.name = e.name;
       item.entries.push(e);
-      map.set(e.key, item);
+      map.set(key, item);
     }
   }
   return [...map.values()].sort((a, b) => b.entries[b.entries.length - 1].date.localeCompare(a.entries[a.entries.length - 1].date));
@@ -221,9 +222,9 @@ export interface PromptOptions {
 
 export function trendsText(data: Data, monday: string, maxPoints = 5): string {
   const end = addDays(monday, 6);
-  const weekKeys = new Set(sessionsBetween(data, monday, end).flatMap(exercisesOf).filter((e) => e.values.length).map((e) => e.key));
+  const weekKeys = new Set(sessionsBetween(data, monday, end).flatMap(exercisesOf).filter((e) => e.values.length).map((e) => resolveAlias(e.key, data.aliases)));
   if (!weekKeys.size) return "";
-  const index = indexExercises(data.sessions.filter((s) => s.date <= end));
+  const index = indexExercises(data.sessions.filter((s) => s.date <= end), data.aliases);
   const rows = index
     .filter((i) => weekKeys.has(i.key))
     .map((i) => {
@@ -249,4 +250,50 @@ export function buildPrompt(data: Data, o: PromptOptions): string {
   if (o.week) parts.push(weekMarkdown(data, o.monday, lang).replace(/^# /, "## "));
   if (o.question.trim()) parts.push(`## ${t.request}\n${o.question.trim()}`);
   return parts.join("\n\n");
+}
+
+
+export function resolveAlias(key: string, aliases: Record<string, string>): string {
+  const seen = new Set<string>();
+  let current = key;
+  while (Object.hasOwn(aliases, current) && aliases[current]) {
+    if (seen.has(current)) return key;
+    seen.add(current);
+    current = aliases[current];
+  }
+  return current;
+}
+
+export function lastPerformance(data: Data, session: Session, name: string): DatedExercise | undefined {
+  const key = resolveAlias(exerciseKey(name), data.aliases);
+  return indexExercises(data.sessions.filter(s => s.id !== session.id && s.status === "done" && s.date <= session.date), data.aliases)
+    .find(item => item.key === key)?.entries.at(-1);
+}
+
+export function weeklySummary(data: Data, monday: string) {
+  const end = addDays(monday, 6);
+  const sessions = sessionsBetween(data, monday, end).filter(s => s.status === "done");
+  return {
+    sessions: sessions.filter(hasTraining).length,
+    sets: sessions.flatMap(exercisesOf).reduce((n, e) => n + e.values.filter(v => v.kind !== "txt").length, 0),
+    pending: data.plan.filter(p => p.date >= monday && p.date <= end && !data.sessions.some(s => s.planId === p.id && s.status === "done")).length,
+    minutes: Math.round(sessions.reduce((n, s) => n + (s.finishedAt && s.startedAt ? Math.max(0, s.finishedAt - s.startedAt) / 60000 : 0), 0)),
+  };
+}
+
+
+/** Preserve the parameters of logged sets when adapting the remainder of a live block. */
+export function adaptSessionBlock(session: Session, blockId: string, adapted: Block): string | null {
+  const index = session.blocks.findIndex(b => b.id === blockId);
+  if (index < 0) return null;
+  const original = session.blocks[index];
+  if (original.values.length) {
+    const id = uid();
+    const remaining = Math.max(1, adapted.sets - original.values.length);
+    original.sets = original.values.length;
+    session.blocks.splice(index + 1, 0, { ...adapted, id, sets: remaining, values: [], skipped: false });
+    return id;
+  }
+  session.blocks[index] = { ...adapted, id: blockId, values: original.values };
+  return blockId;
 }

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useDialog } from "./useDialog";
+import { useState } from "react";
 import { DAYS, todayISO } from "../lib/dates";
 import { toast } from "../lib/device";
 import { useT } from "../lib/i18n";
@@ -14,11 +15,7 @@ export default function PlanSheet({ data, date, onClose }: { data: Data; date?: 
   const [repeat, setRepeat] = useState<PlanRepeat>("once");
   const [selected, setSelected] = useState<string | null>(templates[0]?.id ?? null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useDialog(onClose);
 
   const add = () => {
     const tpl = templates.find((x) => x.id === selected);
@@ -31,7 +28,7 @@ export default function PlanSheet({ data, date, onClose }: { data: Data; date?: 
 
   return (
     <div className="sheet-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="plan-title">
+      <div className="sheet" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="plan-title">
         <div className="row between">
           <h3 id="plan-title">{t.plan.sheetTitle}</h3>
           <button type="button" className="btn sm ghost" onClick={onClose}>{t.common.close}</button>
@@ -40,9 +37,9 @@ export default function PlanSheet({ data, date, onClose }: { data: Data; date?: 
           <p className="small">{t.plan.noTemplates}</p>
         ) : (
           <>
-            <div className="tpl-list" role="radiogroup" aria-label={t.plan.sheetTitle}>
+            <div className="tpl-list" role="group" aria-label={t.plan.sheetTitle}>
               {templates.map((x) => (
-                <button key={x.id} type="button" role="radio" aria-checked={selected === x.id} className="tpl" onClick={() => setSelected(x.id)}>
+                <button key={x.id} type="button" aria-pressed={selected === x.id} className="tpl" onClick={() => setSelected(x.id)}>
                   <span>
                     <b>{x.title}</b>
                     <span className="small">{x.blocks.map((b) => b.exos.map((e) => e.name).join(" / ")).join(" · ")}</span>
