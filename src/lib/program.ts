@@ -170,7 +170,7 @@ export function parseProgram(text: string, settings: ProgramSettings): { templat
       const dur = parseDuration(target);
       const exo: ExoDef = dur ? { name, target, seconds: dur.seconds, perSide: dur.perSide } : { name, target };
       lastExo = exo;
-      if (!block && dur && sets === null && !tm) {
+      if (!block && dur && sets === null) {
         // Ligne minutée hors bloc : elle rejoint la suite minutée en cours ou en ouvre une.
         if (!timedRun || tpl.blocks[tpl.blocks.length - 1] !== timedRun) {
           timedRun = { sourceStart: cursor, sourceEnd: cursor, label: tpl.title, kind: "timed", exos: [], sets: 1, rest: 0 };
@@ -190,7 +190,8 @@ export function parseProgram(text: string, settings: ProgramSettings): { templat
         block.sets = sets;
         block.setsFixed = true;
       }
-      if (sets !== null || tm) block.repeatedDuration = true;
+      // Bracketed durations follow the block's explicit round count, if it has one.
+      if (sets !== null || (tm && block.setsFixed)) block.repeatedDuration = true;
       block.exos.push(exo);
       if (standalone) { closeBlock(); tpl.blocks[tpl.blocks.length - 1].sourceEnd = cursor; }
       continue;

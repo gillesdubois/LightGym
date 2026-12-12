@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { exerciseKey, parseLine, parseTarget, parseValue, splitExercises } from "./parse";
-import { parseProgram, replaceProgramBlock } from "./program";
+import { parseProgram, replaceProgramBlock, timedTotal } from "./program";
+import { guidedSteps } from "../components/GuidedBlock";
 import { loadKey, progressPoints, unitsOf } from "./progress";
 import { adaptSessionBlock, createSession, exercisesOf, indexExercises, lastPerformance, resolveAlias, weeklySummary } from "./sessions";
 import { getData, getRecovery, migrate, readBackup, replaceAll, saveRecovery, update } from "./store";
@@ -159,6 +160,29 @@ describe("program edits and weekly review", () => {
 
 describe("durable timers", () => {
   const advance = (ms: number) => { vi.advanceTimersByTime(ms); timers.tick(); };
+  it.each(["", "Block 1 · mobility | rest 0:10\n"])("runs bracketed poses and side switches once from a single start (header %j)", header => {
+    const text = `## Yoga\n${header}- Standing [30s]\n> Breathe slowly.\n- Twist [0:20 / side]\n- Rest : 10 s`;
+    const template = parseProgram(text, settings).templates[0];
+    const session = createSession("2026-12-06", template);
+    expect(session.blocks).toHaveLength(1);
+    const [block] = session.blocks;
+    expect(block).toMatchObject({ kind: "timed", sets: 1, rest: 0 });
+    expect(timedTotal(block)).toBe(80);
+    replaceAll(migrate({ sessions: [session] }));
+    const done = vi.fn();
+    timers.startGuided(`${session.id}:${block.id}`, guidedSteps(block), done);
+    advance(timers.PREP_SECONDS * 1000);
+    expect(timers.guided.steps[timers.guided.index]).toMatchObject({ name: "Standing", cue: "Breathe slowly." });
+    advance(30000);
+    expect(timers.guided.steps[timers.guided.index].side).toBe("first");
+    advance(20000);
+    expect(timers.guided.steps[timers.guided.index].side).toBe("second");
+    advance(20000);
+    expect(timers.guided.steps[timers.guided.index].name).toBe("Rest");
+    advance(10000);
+    expect(done).toHaveBeenCalledExactlyOnceWith(80);
+    expect(getData().sessions[0].blocks[0].values).toEqual(["1:20"]);
+  });
   const setup = () => {
     const tpl = parseProgram("## Holds\n- Plank 3x [30s]\n## Yoga\n- Yoga : 1 min", settings).templates;
     const session = createSession("2026-12-06", tpl[0]);

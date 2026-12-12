@@ -17,6 +17,15 @@ const nav: Nav = { go: vi.fn(), openActivity: vi.fn(), openPlan: vi.fn(), previe
 beforeEach(() => { replaceAll(migrate({ settings: { lang: "fr" } })); });
 
 describe("initial view rendering", () => {
+  it("offers one guided timer for a mobility block with bracketed durations", () => {
+    const text = "## Morning flow\nBlock 1 · mobility | rest 0:10\n- Standing [1:00]\n- Twist [0:45 / side]";
+    const template = parseProgram(text, getData().settings).templates[0];
+    const session = createSession("2026-12-06", template);
+    const html = renderToStaticMarkup(<SessionView data={getData()} nav={nav} session={session} preview={null} onBack={vi.fn()} />);
+    expect(html.match(/>Lancer le minuteur</g)).toHaveLength(1);
+    expect(html).toContain("3 étapes · Durée totale 2:30");
+    expect(html).not.toContain("Compte à rebours");
+  });
   it("offers a countdown, previous results and explicit logging for a timed set", () => {
     const text = "## Holds\n- Plank 3x [30s]";
     const template = parseProgram(text, getData().settings).templates[0];
