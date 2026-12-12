@@ -8,26 +8,27 @@ export default function NotionSettings() {
   const n = t.tools.notion;
   const sync = useNotion();
   const [database, setDatabase] = useState("");
-  const [key, setKey] = useState("");
+  const [token, setToken] = useState("");
   const [connecting, setConnecting] = useState(false);
   const c = sync.connection;
   return (
     <section className="card">
       <h3>{n.title}</h3>
       <p className="small">{n.help}</p>
-      {(!c || sync.error === "pairing") && (
+      {(!c || sync.error === "token" || sync.error === "access" || (c && !c.token)) && (
         <form className="stack" onSubmit={async event => {
           event.preventDefault();
           setConnecting(true);
-          try { await connectNotion(database, key); } finally { setKey(""); setConnecting(false); }
+          try { await connectNotion(database, token); } finally { setToken(""); setConnecting(false); }
         }}>
           <label className="lbl">{n.database}
             <input className="field" value={database} onChange={event => setDatabase(event.target.value)} autoCapitalize="none" spellCheck={false} required />
           </label>
-          <label className="lbl">{n.key}
-            <input className="field" type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} required />
+          <label className="lbl">{n.token}
+            <input className="field" type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} required />
           </label>
-          <div className="row"><button className="btn primary" disabled={connecting || !key || !database.trim()}>{connecting ? n.connecting : n.connect}</button></div>
+          <p className="small">{n.deviceToken}</p>
+          <div className="row"><button className="btn primary" disabled={connecting || !token.trim() || !database.trim()}>{connecting ? n.connecting : n.connect}</button></div>
         </form>
       )}
       <p className="small" role="status">{c ? <>{n.connected} · <b>{c.name}</b><br/>
@@ -47,10 +48,11 @@ export default function NotionSettings() {
           <button className="btn ghost" onClick={() => void disconnectNotion()}>{n.disconnect}</button>
         </div>
       </>}
-      {!c && <details>
+      <details>
         <summary>{n.setupHelp}</summary>
         <ol>{n.steps.map(step => <li key={step}>{step}</li>)}</ol>
-      </details>}
+        <a href="https://www.notion.so/profile/integrations" target="_blank" rel="noreferrer">{n.manage}</a>
+      </details>
       <p className="small"><a href="https://help.openai.com/en/articles/12532955-notion-app-and-setup-in-chatgpt" target="_blank" rel="noreferrer">{n.chatHelp}</a></p>
     </section>
   );

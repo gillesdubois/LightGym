@@ -77,13 +77,14 @@ On iPhone or iPad, open the app in Safari, then Share → Add to Home Screen. It
 
 LightGym saves each workout locally first. Pair one logging device with a private Notion database to send completed workouts and later corrections. Each page contains the workout date, title, recorded exercises, activities and session notes, plus measured duration and effort when available. Drafts, the program and personal coaching context stay on your device.
 
-### Set up your personal deployment
+### Connect from the app
 
-1. Create a private, full-page Notion database with a single data source. Keep its title column and add a **Text** column named exactly **LightGym ID**. LightGym uses this value to match edits and retries to an existing page.
-2. Create a Notion internal connection with **Read content**, **Insert content** and **Update content**. In the database menu, add that connection. [Notion authorization guide](https://developers.notion.com/guides/authorization/overview)
-3. In the existing Vercel project's environment settings, add `NOTION_TOKEN` (the internal connection secret) and `LIGHTGYM_PAIRING_KEY` (a separate, random secret of at least 32 characters). A password manager can generate the pairing key. Use server-side variable names exactly as shown. Redeploy after setting or rotating them.
-4. Open **Tools → Settings → Notion**, paste the database link or ID, enter the **LightGym pairing key**, and connect. The browser receives a database-scoped, HTTP-only cookie valid for 90 days. Pair again with the same database when prompted. Rotating the pairing key invalidates existing cookies.
-5. New completed workouts sync automatically. **Send existing history** includes workouts that were already complete at pairing. In ChatGPT, connect the Notion app to that database and ask it to read the latest workout. This last connection depends on your ChatGPT account and workspace. [ChatGPT Notion setup](https://help.openai.com/en/articles/12532955-notion-app-and-setup-in-chatgpt)
+1. Create a private, full-page Notion database with a single data source for your training log.
+2. In Notion, create an internal connection with **Read content**, **Insert content** and **Update content**. Add the connection to the training database and copy its token. [Notion authorization guide](https://developers.notion.com/guides/authorization/overview)
+3. In **Tools → Settings → Notion**, enter the database link or ID and the internal connection token. Select **Connect this device**. LightGym checks the database and adds a **LightGym ID** text column if needed. If you previously paired through Vercel, connect to the same database to resume pending work.
+4. New completed workouts sync automatically. **Send existing history** includes workouts that were already complete at pairing. In ChatGPT, authorize the Notion app separately to ask about your latest workout. Availability depends on your ChatGPT account and workspace. [ChatGPT Notion setup](https://help.openai.com/en/articles/12532955-notion-app-and-setup-in-chatgpt)
+
+The browser calls the Notion API directly. The token stays in this browser’s local storage between visits and is excluded from workout exports and recovery copies. Scripts running on the LightGym origin can read it. Use a trusted device and grant the connection access only to the training database. Disconnecting removes the token from this browser, including offline. Revoke the connection in Notion to invalidate its token across devices. [Notion browser API guidance](https://github.com/makenotion/notion-sdk-js#browser-usage)
 
 ### Daily use
 
@@ -170,11 +171,11 @@ npm test         # parsers, backups, progress, timers and initial view rendering
 npm run build    # type check and production build into dist/
 ```
 
-Stack: Vite, React and TypeScript, with vite-plugin-pwa for installation and offline use. The optional Notion connection uses one Vercel Function in `api/notion.js`. Parsing logic lives in `src/lib`, screens in `src/views`.
+Stack: Vite, React and TypeScript, with vite-plugin-pwa for installation and offline use. The optional Notion connection runs in the browser. Parsing logic lives in `src/lib`, screens in `src/views`.
 
 ## Deploying
 
-The training app can be hosted as a static site. On [Vercel](https://vercel.com), import the repository: the Vite preset is detected, with `npm run build` as the build command and `dist` as the output folder. Vercel also serves the optional Notion function. Plain Vite development and static hosts serve the local training features. Use `vercel dev` with local server-side environment variables to exercise the function in development.
+The training app can be hosted as a static site. On [Vercel](https://vercel.com), import the repository: the Vite preset is detected, with `npm run build` as the build command and `dist` as the output folder. The same static build supports the Notion integration on any HTTPS host. Connection details are configured per device in the app.
 
 ## Current limits
 

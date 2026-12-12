@@ -1,3 +1,4 @@
+import { connectDatabase, writeNotionSession } from "./notionApi";
 import { useSyncExternalStore } from "react";
 import { fmtClock, type Lang } from "./dates";
 import { DICTS, resolveLang } from "./i18n";
@@ -6,11 +7,12 @@ import { getData, getSaveFailed, subscribeData, type Session } from "./store";
 
 const storageKey = "lightgym:notion:v1";
 const disconnectMarker = "disconnect";
-const errors = ["setup", "pairing", "database", "schema", "access", "busy", "temporary", "invalid", "duplicate", "storage", "browser"] as const;
+const errors = ["token", "database", "schema", "access", "busy", "temporary", "invalid", "duplicate", "storage", "browser"] as const;
 type Failure = typeof errors[number];
 type Row = { id: string; title: string; hash: string; archive: boolean };
 interface Connection {
   source: string;
+  token?: string; // Older, server-paired devices reconnect once.
   name: string;
   lang: Lang;
   ignored: string[];
@@ -50,19 +52,6 @@ function save(c: Connection | null) {
     if (c) localStorage.setItem(storageKey, JSON.stringify(c));
     else localStorage.removeItem(storageKey);
   } catch { throw new Error("storage"); }
-}
-
-async function request(action: string, fields: Record<string, unknown> = {}) {
-  const response = await fetch("/api/notion", {
-    method: "POST", credentials: "same-origin", cache: "no-store",
-    headers: { "Content-Type": "application/json", "X-LightGym": "notion" },
-    body: JSON.stringify({ action, ...fields }),
-    signal: AbortSignal.timeout(90000),
-  });
-  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("setup");
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
-  return result;
 }
 
 const eligible = (session: Session) => session.status === "done" && !isEmpty(session);
@@ -134,11 +123,7 @@ async function syncOne() {
   const offline = !navigator.onLine;
   if (!connection) {
     publish({ connection, offline, review: [], pending: 0, history: 0, sending: false, error: undefined });
-    if (!offline && localStorage.getItem(storageKey) === disconnectMarker) {
-      // If the device disconnected while offline, expire the cookie on return.
-      try { await request("disconnect"); save(null); }
-      catch { schedule(30000); }
-    }
+    if (localStorage.getItem(storageKey) === disconnectMarker) save(null);
     return;
   }
   if (getSaveFailed()) throw new Error("storage");
@@ -154,6 +139,7 @@ async function syncOne() {
   const review = archives.filter(row => !row.archive);
   const approved = archives.filter(row => row.archive);
   publish({ connection, offline, history, review, pending: writes.length + approved.length });
+  if (!connection.token) throw new Error("token");
   if (offline || paused || (!writes.length && !approved.length)) return;
   if (retryAt > Date.now()) { schedule(retryAt - Date.now()); return; }
 
@@ -169,13 +155,13 @@ async function syncOne() {
     }
     row.hash = "";
     save(connection);
-    await request("upsert", { source: connection.source, ...payload });
+    await writeNotionSession(connection.token, connection.source, payload.id, payload);
     Object.assign(row, { hash, title: payload.title, archive: false });
   } else {
     const row = approved[0];
     row.hash = "";
     save(connection);
-    await request("archive", { source: connection.source, id: row.id });
+    await writeNotionSession(connection.token, connection.source, row.id);
     connection.rows = connection.rows.filter(item => item.id !== row.id);
   }
   connection.lastSync = Date.now();
@@ -194,15 +180,19 @@ export function retryNotion() {
   schedule(0);
 }
 
-export async function connectNotion(database: string, key: string) {
+export async function connectNotion(database: string, secret: string) {
   await locked(async () => {
     const before = load();
-    const result = await request("connect", { database: database.trim(), key });
+    const token = secret.trim();
+    if (!token) throw new Error("token");
+    const result = await connectDatabase(database, token);
     const data = getData();
     const connection: Connection = before && before.source === result.source ? before : {
       source: result.source, name: result.name, lang: resolveLang(data.settings.lang),
       ignored: data.sessions.filter(eligible).map(s => s.id), rows: [],
     };
+    connection.token = token;
+    connection.name = result.name;
     save(connection);
     publish({ connection });
     retryNotion();
@@ -231,12 +221,11 @@ export async function approveArchives(ids: string[]) {
 
 export async function disconnectNotion() {
   await locked(async () => {
-    localStorage.setItem(storageKey, disconnectMarker);
+    save(null);
     clearTimeout(timer);
     paused = false;
     publish({ connection: null, error: undefined, pending: 0, history: 0, review: [], sending: false });
-    // Local disconnect also works offline. Every future pairing requires the key.
-    schedule(0);
+
   });
 }
 
