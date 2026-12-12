@@ -65,13 +65,31 @@ The app reads the exercise name, load, number of sets, target range and your res
 
 ## Your data stays with you
 
-There is no account, no server and no tracking. Everything is stored in your device's browser. You can export and restore a JSON backup from Tools → Backup, which is also how you move between devices. The app records the last export request and shows a reminder after at least five saved sessions when no export is recorded or the last one is at least seven days old. Check that the downloaded file is safely stored.
+LightGym saves your training log in your device's browser. Connecting Notion is optional and sends a copy of completed workouts to the database you pair. You can export and restore a JSON backup from Tools → Backup, which is also how you move between devices. The app records the last export request and shows a reminder after at least five saved sessions when no export is recorded or the last one is at least seven days old. Check that the downloaded file is safely stored.
 
 Backups are validated before restoration. Before replacement, erasure or an import that replaces sessions, the app keeps one local recovery copy, available in Tools → Backup. This copy protects against mistakes; an external JSON file is still needed if the browser clears its storage.
 
 Program drafts, import text and unfinished session inputs survive navigation and reloading. Rest, interval, guided-block and set timers retain their timestamps on this device. An elapsed countdown waits for you to use and confirm its result; it never logs a set automatically. Browser suspension or a closed app can prevent sounds from playing at the scheduled time; elapsed time catches up when the app returns.
 
 On iPhone or iPad, open the app in Safari, then Share → Add to Home Screen. It then opens full screen and works offline, and Safari no longer clears its data after 7 days without a visit.
+
+## Optional Notion connection
+
+LightGym saves each workout locally first. Pair one logging device with a private Notion database to send completed workouts and later corrections. Each page contains the workout date, title, recorded exercises, activities and session notes, plus measured duration and effort when available. Drafts, the program and personal coaching context stay on your device.
+
+### Set up your personal deployment
+
+1. Create a private, full-page Notion database with a single data source. Keep its title column and add a **Text** column named exactly **LightGym ID**. LightGym uses this value to match edits and retries to an existing page.
+2. Create a Notion internal connection with **Read content**, **Insert content** and **Update content**. In the database menu, add that connection. [Notion authorization guide](https://developers.notion.com/guides/authorization/overview)
+3. In the existing Vercel project's environment settings, add `NOTION_TOKEN` (the internal connection secret) and `LIGHTGYM_PAIRING_KEY` (a separate, random secret of at least 32 characters). A password manager can generate the pairing key. Use server-side variable names exactly as shown. Redeploy after setting or rotating them.
+4. Open **Tools → Settings → Notion**, paste the database link or ID, enter the **LightGym pairing key**, and connect. The browser receives a database-scoped, HTTP-only cookie valid for 90 days. Pair again with the same database when prompted. Rotating the pairing key invalidates existing cookies.
+5. New completed workouts sync automatically. **Send existing history** includes workouts that were already complete at pairing. In ChatGPT, connect the Notion app to that database and ask it to read the latest workout. This last connection depends on your ChatGPT account and workspace. [ChatGPT Notion setup](https://help.openai.com/en/articles/12532955-notion-app-and-setup-in-chatgpt)
+
+### Daily use
+
+The menu shows the destination, pending count and last successful send. Offline changes resume when LightGym is open and online again. Sync uses HTTPS and a browser with Web Locks support, including recent Safari. Use one device as the writer for each training log. The export language is the interface language at pairing.
+
+Edit workout results in LightGym. An update replaces the corresponding Notion page body. Deleting a session in its editor moves its linked page to Notion's trash. After a restore, bulk import or local reset, the Notion menu lists removed workouts for review before archiving their pages. **Disconnect** stops sending on that device and clears its sync progress. Existing Notion pages and local workouts are preserved. Sending history after reconnecting matches existing pages by LightGym ID.
 
 ## English or French
 
@@ -152,11 +170,11 @@ npm test         # parsers, backups, progress, timers and initial view rendering
 npm run build    # type check and production build into dist/
 ```
 
-Stack: Vite, React and TypeScript, with vite-plugin-pwa for installation and offline use. There is no backend. Parsing logic lives in `src/lib`, screens in `src/views`.
+Stack: Vite, React and TypeScript, with vite-plugin-pwa for installation and offline use. The optional Notion connection uses one Vercel Function in `api/notion.js`. Parsing logic lives in `src/lib`, screens in `src/views`.
 
 ## Deploying
 
-The app is a static site. On [Vercel](https://vercel.com), import the repository: the Vite preset is detected, with `npm run build` as the build command and `dist` as the output folder. Netlify, Cloudflare Pages or GitHub Pages work too.
+The training app can be hosted as a static site. On [Vercel](https://vercel.com), import the repository: the Vite preset is detected, with `npm run build` as the build command and `dist` as the output folder. Vercel also serves the optional Notion function. Plain Vite development and static hosts serve the local training features. Use `vercel dev` with local server-side environment variables to exercise the function in development.
 
 ## Current limits
 

@@ -1,3 +1,4 @@
+import { approveArchives } from "../lib/notion";
 import { useEffect, useRef, useState } from "react";
 import type { Nav, Preview } from "../App";
 import { ActivityLine, Chip, Confirm, LineView, useNow, useTemplates } from "../components/common";
@@ -454,6 +455,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
             stopGuidedHere();
             update((d) => { d.sessions = d.sessions.filter((y) => y.id !== s.id); d.activeId = null; for (const key of Object.keys(d.drafts)) if (key.startsWith(`session:${s.id}:`)) delete d.drafts[key]; });
             stopRest();
+            void approveArchives([s.id]);
             toast(t.session.deleted);
             nav.go("today");
           }} />

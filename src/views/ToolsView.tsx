@@ -1,3 +1,4 @@
+import NotionSettings from "../components/NotionSettings";
 import Tabs from "../components/Tabs";
 import { useMemo, useState } from "react";
 import BackupStatus from "../components/BackupStatus";
@@ -25,7 +26,7 @@ export default function ToolsView({ data, section, setSection }: { data: Data; s
       {section === "import" && <Import data={data} />}
       {section === "programme" && <Program data={data} />}
       {section === "sauvegarde" && <Backup data={data} />}
-      {section === "reglages" && <Settings data={data} />}
+      {section === "reglages" && <><Settings data={data} /><NotionSettings /></>}
       </Tabs>
     </div>
   );

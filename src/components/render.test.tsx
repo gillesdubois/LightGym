@@ -57,6 +57,15 @@ describe("initial view rendering", () => {
     expect(html).toContain('role="tabpanel"');
     expect(html).toContain("aria-controls=");
   });
+  it("shows optional Notion pairing and setup in both settings languages", () => {
+    for (const [lang, label] of [["fr", "Connecter cet appareil"], ["en", "Connect this device"]] as const) {
+      update(d => { d.settings.lang = lang; });
+      const html = renderToStaticMarkup(<ToolsView data={getData()} section="reglages" setSection={vi.fn()} />);
+      expect(html).toContain(label);
+      expect(html).toContain("LightGym ID");
+      expect(html).toContain('type="password"');
+    }
+  });
   it("renders the weekly review, backup tools and both interface languages", () => {
     const html = renderToStaticMarkup(<ToolsView data={getData()} section="bilan" setSection={vi.fn()} />);
     expect(html).toContain("Bilan de la semaine");

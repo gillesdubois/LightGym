@@ -1,4 +1,4 @@
-// État de l'application, stocké sur l'appareil (localStorage). Aucune donnée ne quitte le navigateur.
+// État de l'application, stocké sur l'appareil (localStorage).
 
 import { type SetStateAction, useSyncExternalStore } from "react";
 import { type Activity, LEGACY_TYPES } from "./activities";
@@ -179,7 +179,7 @@ export function replaceAll(next: Data): void {
   listeners.forEach((l) => l());
 }
 
-const subscribe = (l: () => void) => {
+export const subscribeData = (l: () => void) => {
   listeners.add(l);
   return () => listeners.delete(l);
 };
@@ -187,7 +187,7 @@ const subscribe = (l: () => void) => {
 export const getData = () => data;
 /** Vrai quand le dernier enregistrement a échoué (stockage plein ou bloqué). */
 export const getSaveFailed = () => saveFailed;
-export const useData = () => useSyncExternalStore(subscribe, getData);
+export const useData = () => useSyncExternalStore(subscribeData, getData);
 
 // Synchronise les onglets ouverts en parallèle.
 if (typeof window !== "undefined") {

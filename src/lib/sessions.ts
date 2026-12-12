@@ -185,7 +185,7 @@ const MD: Record<Lang, { weekOf: string; other: string; note: string; none: stri
   },
 };
 
-function sessionMarkdown(s: Session, lang: Lang): string {
+export function sessionMarkdown(s: Session, lang: Lang): string {
   const t = MD[lang];
   let md = `## ${dayLabel(s.date, lang)}${s.title ? ` — ${s.title}` : ""}\n\n`;
   const lines = sessionLines(s);
