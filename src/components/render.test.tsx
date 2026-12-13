@@ -17,6 +17,37 @@ const nav: Nav = { go: vi.fn(), openActivity: vi.fn(), openPlan: vi.fn(), previe
 beforeEach(() => { replaceAll(migrate({ settings: { lang: "fr" } })); });
 
 describe("initial view rendering", () => {
+  it("labels the next set and retains the position of an empty correction", () => {
+    const template = parseProgram("## Strength\n- Squat 3x [8]", getData().settings).templates[0];
+    const session = createSession("2026-12-06", template);
+    session.blocks[0].values = ["7", ""];
+    update(d => {
+      d.sessions = [session];
+      d.drafts[`session:${session.id}:inputs`] = JSON.stringify({ [session.blocks[0].id]: "6" });
+    });
+    const html = renderToStaticMarkup(<SessionView data={getData()} nav={nav} session={session} preview={null} onBack={vi.fn()} />);
+    expect(html).toContain('aria-label="Série 3 sur 3');
+    expect(html).toContain("Valider la série 3");
+    expect(html).toContain("Série 2 vide");
+    expect(html).toContain("résultat non validé");
+  });
+  it("identifies pending free lines at both finish actions without adding them", () => {
+    const template = parseProgram("## Strength\n- Squat 1x [8]", getData().settings).templates[0];
+    const session = createSession("2026-12-06", template);
+    session.blocks[0].values = ["8"];
+    update(d => {
+      d.settings.lang = "en";
+      d.sessions = [session];
+      d.drafts[`session:${session.id}:free`] = JSON.stringify("A note");
+    });
+    const render = () => renderToStaticMarkup(<SessionView data={getData()} nav={nav} session={session} preview={null} onBack={vi.fn()} />);
+    const html = render();
+    expect(html).toContain("Preview · Pending addition");
+    expect(html.match(/Pending lines will be left out/g)).toHaveLength(2);
+    expect(getData().sessions[0].lines).toEqual([]);
+    update(d => { d.drafts[`session:${session.id}:free`] = JSON.stringify("  "); });
+    expect(render()).not.toContain("Pending lines");
+  });
   it("offers one guided timer for a mobility block with bracketed durations", () => {
     const text = "## Morning flow\nBlock 1 · mobility | rest 0:10\n- Standing [1:00]\n- Twist [0:45 / side]";
     const template = parseProgram(text, getData().settings).templates[0];

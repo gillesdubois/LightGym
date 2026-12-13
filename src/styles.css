@@ -528,3 +528,40 @@ pre.out {
 details > .grid2 { margin-top: .75rem; }
 
 @media (max-width: 420px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Let the session scroll above the timer, including when its text wraps. */
+.view:has(> .session-editor) { padding-bottom: 20px; }
+.view:has(> .session-editor) + .restbar {
+  position: static;
+  flex: none;
+  margin: 4px 12px 10px;
+  max-width: none;
+  gap: 6px;
+  padding: 8px;
+  grid-template-columns: minmax(0, auto) auto auto auto;
+}
+.restbar button { min-height: 44px; min-width: 44px; }
+.session-editor summary { min-height: 44px; padding-block: 11px; }
+.session-editor .blk > details { border-top: 1px solid var(--line); }
+.session-editor .btn, .session-editor input.field, .session-editor select.field { min-height: 44px; }
+.session-editor .blk-label { font-size: 12px; }
+.session-editor .setcount, .session-editor .warn, .session-editor .small { font-size: 14px; }
+.session-editor .set-label, .session-editor .correction { font-size: 14px; font-weight: 600; color: var(--ink); }
+.session-editor .correction { margin-top: 10px; }
+.correction .field { font-weight: 400; }
+.chip.empty { color: var(--warn); background: var(--warn-soft); border: 1px dashed currentColor; }
+.app:has(.session-editor) .toast {
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+@media (max-height: 360px) {
+  .app:has(.session-editor) .appbar { padding-block: 4px; align-items: center; }
+  .app:has(.session-editor) .appbar .s { display: none; }
+  .app:has(.session-editor) .toast { top: 0; -webkit-line-clamp: 1; }
+  .view:has(> .session-editor) + .restbar { margin-block: 2px; padding-block: 4px; }
+}

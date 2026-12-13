@@ -12,7 +12,7 @@ import { type Dict, useT } from "../lib/i18n";
 import { parseLine, parseTarget, parseValue } from "../lib/parse";
 import { type BlockDef, placeholderFor, timedSteps, timedTotal } from "../lib/program";
 import { isEmpty, lastPerformance, moveSession, pendingPlanOn } from "../lib/sessions";
-import { type Block, type Data, getData, type Session, update, useDraft } from "../lib/store";
+import { type Block, type Data, getData, getSaveFailed, type Session, update, useDraft } from "../lib/store";
 import { cancelSessionTimers, cancelSetTimer, guided, setTimer, startRest, stopRest, useTimers } from "../lib/timers";
 
 export default function SessionView({ data, nav, session, preview, onBack }: {
@@ -148,6 +148,33 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
     const key = setTimer?.key ?? guided.key;
     return key?.startsWith(`${s.id}:`) ? s.blocks.find(b => key.startsWith(`${s.id}:${b.id}`))?.id ?? nextOpen(s.blocks) : nextOpen(s.blocks);
   });
+  const editorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const editor = editorRef.current!;
+    const view = editor.closest("main")!;
+    const viewport = window.visualViewport;
+    // The soft keyboard can shrink the visible area without resizing the layout.
+    const reveal = () => {
+      const field = document.activeElement;
+      if (!(field instanceof HTMLElement) || !editor.contains(field) || !field.matches("input, textarea")) return;
+      const bounds = view.getBoundingClientRect();
+      const top = Math.max(bounds.top, viewport?.offsetTop ?? 0);
+      const bottom = Math.min(bounds.bottom, viewport ? viewport.offsetTop + viewport.height : bounds.bottom);
+      const entry = field.closest(".entry")?.getBoundingClientRect();
+      const rect = entry && entry.height <= bottom - top - 8 ? entry : field.getBoundingClientRect();
+      if (rect.bottom > bottom - 4) view.scrollTop += rect.bottom - bottom + 4;
+      else if (rect.top < top + 4) view.scrollTop += rect.top - top - 4;
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(view);
+    editor.addEventListener("focusin", reveal);
+    viewport?.addEventListener("resize", reveal);
+    return () => {
+      observer.disconnect();
+      editor.removeEventListener("focusin", reveal);
+      viewport?.removeEventListener("resize", reveal);
+    };
+  }, []);
   const blockRefs = useRef(new Map<string, HTMLElement>());
   const pendingScroll = useRef(false);
 
@@ -188,16 +215,21 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
     patch((x) => x.blocks.find((y) => y.id === blockId)!.values.push(val));
     setInputs((m) => ({ ...m, [blockId]: "" }));
     const count = b.values.length + 1;
+    const feedback = t.session.logged(count, val);
     if (count >= b.sets) {
       // Bloc terminé : on passe au suivant. Le repos tourne quand même s'il en reste un après.
       const after = s.blocks.map((x, i) => (i === idx ? { ...x, values: [...x.values, val] } : x));
       const next = nextOpen(after, idx);
       if (next && b.rest > 0) startRest(b.rest);
       focus(next);
-      if (!next) toast(t.session.allDone);
+      if (!next) {
+        toast(getSaveFailed() ? t.session.allDone : `${feedback} · ${t.session.allDone}`);
+        return;
+      }
     } else if (b.rest > 0) {
       startRest(b.rest);
     }
+    if (!getSaveFailed()) toast(feedback);
   };
 
   const toggleSkip = (blockId: string) => {
@@ -236,7 +268,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
     });
     stopRest();
     releaseScreen();
-    toast(t.session.finished);
+    toast(isEmpty(s) ? t.session.emptyFinish : t.session.finished);
     nav.go("today");
   };
 
@@ -246,11 +278,19 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
   };
 
   const freePreview = free.split("\n").map((l) => l.trim()).filter(Boolean);
+  const warnings = [
+    freePreview.length > 0 && t.session.pendingLines,
+    editLines !== null && editLines !== s.lines.join("\n") && t.session.pendingEdits,
+    ...s.blocks.filter(b => inputs[b.id]?.trim()).map(b => t.session.pendingResult(b.label)),
+  ].filter(Boolean);
+  const pending = warnings.length > 0 && (
+    <div className="warn">{warnings.map((message, i) => <p key={i}>{message}</p>)}</div>
+  );
   const allDone = total > 0 && s.blocks.every(isDone);
   const timerBlock = setTimer?.key.startsWith(`${s.id}:`) ? s.blocks.find(b => setTimer!.key.startsWith(`${s.id}:${b.id}:`)) : null;
 
   return (
-    <div className="stack">
+    <div ref={editorRef} className="stack session-editor">
       {timerBlock && timerBlock.id !== focusId && <button type="button" className="btn" onClick={() => focus(timerBlock.id)}>{t.enhancements.timerReturn}</button>}
       <section className="card">
         {live && s.startedAt && s.date === todayISO() ? (
@@ -280,6 +320,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
       {s.blocks.map((b, i) => {
         const { single, pair } = targetsOf(b);
         const chips = b.values.map((v, j) => {
+          if (!v.trim()) return <span key={j} className="chip empty">{t.session.emptySet(j + 1)}</span>;
           const p = parseValue(v, single, pair);
           return p ? <Chip key={j} v={p} /> : null;
         });
@@ -331,6 +372,8 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
 
         const ph = placeholderFor(b);
 
+        const nextNumber = b.values.length + 1;
+        const nextLabel = t.session.nextSet(nextNumber, b.sets);
         const simple = b.sets === 1 && b.rest === 0;
         const timingHere = setTimer?.key.startsWith(`${s.id}:${b.id}:`) ?? false;
         return (
@@ -356,11 +399,12 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
               <div className="chips">{b.values.length ? chips : <span className="small">{t.session.noSet}</span>}</div>
               <span className="setcount">{b.values.length}/{b.sets}</span>
             </div>
+            <label className="set-label" htmlFor={`in-${b.id}`}>{nextLabel}</label>
             <div className="entry">
               <input
                 className="field mono"
                 id={`in-${b.id}`}
-                aria-label={t.session.resultLabel(b.label)}
+                aria-label={`${nextLabel} · ${t.session.resultLabel(b.label)}`}
                 disabled={timingHere}
                 value={inputs[b.id] ?? ""}
                 placeholder={ph || t.session.valuePh}
@@ -369,7 +413,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
                 onChange={(e) => setInputs((m) => ({ ...m, [b.id]: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) addSet(b.id); }}
               />
-              <button type="button" className="btn primary" disabled={timingHere} onClick={() => addSet(b.id)}>{!(inputs[b.id] ?? "").trim() && ph ? t.enhancements.validateValue(ph) : simple ? t.session.validate : t.session.logSet}</button>
+              <button type="button" className="btn primary" disabled={timingHere} onClick={() => addSet(b.id)}>{!(inputs[b.id] ?? "").trim() && ph ? t.enhancements.validateValue(ph) : simple ? t.session.validate : t.session.logSet(nextNumber)}</button>
               <button type="button" className="btn ghost" disabled={!b.values.length} onClick={() => patch((x) => { x.blocks.find((y) => y.id === b.id)!.values.pop(); })}>{t.session.undo}</button>
             </div>
             {b.exos.map((exo, j) => {
@@ -382,9 +426,22 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
                 return { ...current, [b.id]: values.join("/") };
               })} /> : null;
             })}
-            <details>
+            <details onToggle={event => {
+              const panel = event.currentTarget;
+              if (panel.open && b.values.length) panel.scrollIntoView({ block: "nearest" });
+            }}>
               <summary>{t.enhancements.editSets}</summary>
-              {b.values.map((value, j) => <label key={j} className="lbl">{t.enhancements.editSet(j + 1)}<input className="field mono" value={value} onChange={event => patch(x => { x.blocks.find(block => block.id === b.id)!.values[j] = event.target.value; })} /></label>)}
+              {b.values.length > 0 && <p className="small">{t.session.corrections}</p>}
+              {b.values.map((value, j) => (
+                <label key={j} className="lbl correction">
+                  {t.enhancements.editSet(j + 1)}
+                  <input className="field mono" value={value} onChange={event => {
+                    const result = event.target.value;
+                    patch(x => { x.blocks.find(block => block.id === b.id)!.values[j] = result; });
+                  }} />
+                  {!value.trim() && <span className="warn">{t.session.emptySet(j + 1)}</span>}
+                </label>
+              ))}
             </details>
             {live && !timingHere && <AdaptBlock block={b} sessionId={s.id} data={data} onApply={id => focus(id)} />}
 
@@ -395,6 +452,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
       {allDone && live && (
         <section className="card inset">
           <b>{t.session.allDone}</b>
+          {pending}
           <button type="button" className="btn primary start" onClick={finish}>{t.session.finish}</button>
         </section>
       )}
@@ -418,7 +476,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
           </>
         )}
         <textarea className="field mono" id="s-free" value={free} onChange={(e) => setFree(e.target.value)} placeholder={t.session.freePh} aria-label={t.session.newLineLabel} />
-        {freePreview.length > 0 && <div className="preview">{freePreview.map((l, i) => <LineView key={i} parsed={parseLine(l)} />)}</div>}
+        {freePreview.length > 0 && <div className="preview"><b className="warn">{t.session.pendingPreview}</b>{freePreview.map((l, i) => <LineView key={i} parsed={parseLine(l)} />)}</div>}
         <div className="row">
           <button type="button" className="btn" disabled={!freePreview.length} onClick={() => { patch((x) => { x.lines.push(...freePreview); }); setFree(""); }}>{t.session.addToSession}</button>
         </div>
@@ -447,6 +505,7 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
         <label className="lbl" htmlFor="s-note">{t.session.note}
           <textarea className="field" id="s-note" value={s.note} placeholder={t.session.notePh} onChange={(e) => patch((x) => { x.note = e.target.value; })} />
         </label>
+        {live && pending}
         <div className="row between">
           {live
             ? <button type="button" className="btn primary" onClick={finish}>{t.session.finish}</button>
