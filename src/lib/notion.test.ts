@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { planNotion } from "./notion";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { disconnectNotion, planNotion, retryNotion, setNotionSync } from "./notion";
 import { createSession } from "./sessions";
+import { getData, migrate, replaceAll, update } from "./store";
 
 describe("Notion reconciliation", () => {
   const connection = { source: "source", name: "Training", lang: "en" as const, ignored: [], rows: [] };
@@ -31,5 +32,124 @@ describe("Notion reconciliation", () => {
     expect((await planNotion({ ...paired, rows: [{ ...row, hash: "" }] }, [session])).writes).toHaveLength(1);
     expect((await planNotion(paired, [])).archives).toEqual([row]);
     expect((await planNotion(paired, [{ ...session, status: "live" }])).archives).toHaveLength(0);
+  });
+
+  const data = { programText: "## Pull\nBlock | rest 1:30\n- Row +10kg 3x [8]\n> Slow", programUpdatedAt: Date.parse("2026-03-10T10:01:00Z") };
+  it("keeps existing pairings private until enabled, then publishes only saved text", async () => {
+    const saved = { ...data, drafts: { program: "draft" }, context: "private" };
+    expect((await planNotion(connection, [], saved)).program).toBeNull();
+    const enabled = { ...connection, syncProgram: true, lang: "fr" as const };
+    const { program } = await planNotion(enabled, [], saved);
+    expect(program?.payload).toEqual({
+      id: "lightgym:current-program", title: "LightGym — Programme actuel",
+      markdown: "**Dernière modification** · 2026-03-10 10:01 UTC\n\n" + data.programText,
+    });
+    const paired = { ...enabled, programHash: program!.hash };
+    expect((await planNotion(paired, [], saved)).program).toBeNull();
+    const edit = await planNotion(paired, [], { programText: "## Legs" });
+    expect(edit.program?.payload.id).toBe(program!.payload.id);
+    expect(edit.program?.hash).not.toBe(program!.hash);
+    expect(edit.program?.payload.markdown).toBe("## Legs");
+    expect(await planNotion(paired, [], { programText: "  " })).toMatchObject({ program: null, archives: [] });
+  });
+
+  it("can pause either category without including the program in workout archives", async () => {
+    const c = { ...connection, syncProgram: true, rows: [{ id: "old", title: "Workout", archive: true, hash: "x" }] };
+    const onlyProgram = await planNotion({ ...c, syncSessions: false }, [make("new")], data);
+    expect(onlyProgram).toMatchObject({ writes: [], archives: [], program: { payload: { title: "LightGym — Current program" } } });
+    const onlySessions = await planNotion({ ...c, syncProgram: false }, [make("new")], data);
+    expect(onlySessions.program).toBeNull();
+    expect(onlySessions.writes).toHaveLength(1);
+    expect(onlySessions.archives).toEqual(c.rows);
+    await expect(planNotion(c, [make("lightgym:current-program")], data)).rejects.toThrow("duplicate");
+  });
+});
+
+describe("Notion program delivery", () => {
+  const key = "lightgym:notion:v1";
+  const source = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  const page = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const remote = vi.fn<typeof fetch>();
+  const ok = (value: unknown) => Response.json(value);
+  let lock: Promise<void>;
+  const flush = async (ms = 0) => {
+    vi.advanceTimersByTime(ms);
+    // The sync worker handles a rejected lock request and schedules its retry.
+    await Promise.allSettled([lock]);
+  };
+  const connection = () => JSON.parse(localStorage.getItem(key)!);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    remote.mockReset();
+    vi.stubGlobal("fetch", remote);
+    vi.stubGlobal("navigator", { onLine: true, locks: {
+      request: (_key: string, fn: () => Promise<void>) => (lock = fn()),
+    } });
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => values.get(k) ?? null,
+      setItem: (k: string, v: string) => values.set(k, v),
+      removeItem: (k: string) => values.delete(k),
+    });
+    localStorage.setItem(key, JSON.stringify({ source, name: "Test", token: "test", lang: "en", ignored: [], rows: [] }));
+    replaceAll(migrate({ programText: "## Core" }));
+  });
+  afterEach(async () => {
+    await disconnectNotion();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("resumes offline changes, tracks saved edits only, and reuses the same page", async () => {
+    Object.assign(navigator, { onLine: false });
+    await setNotionSync("syncProgram", true);
+    await flush();
+    expect(connection()).toMatchObject({ syncProgram: true, token: "test", rows: [] });
+    expect(remote).not.toHaveBeenCalled();
+    Object.assign(navigator, { onLine: true });
+    remote.mockResolvedValueOnce(ok({ results: [] })).mockResolvedValueOnce(ok({}));
+    retryNotion();
+    await flush();
+    expect(connection().programHash).toBeTruthy();
+    expect(remote.mock.calls[1][1]?.body).toContain("## Core");
+    update(d => { d.drafts.program = JSON.stringify("private draft"); });
+    await flush(1100);
+    expect(remote).toHaveBeenCalledTimes(2);
+    expect(getData().programUpdatedAt).toBeUndefined();
+    update(d => { d.programText = "## New"; });
+    expect(getData().programUpdatedAt).toBe(Date.now());
+    remote.mockResolvedValueOnce(ok({ results: [{ id: page }] })).mockResolvedValueOnce(ok({})).mockResolvedValueOnce(ok({}));
+    retryNotion();
+    await flush();
+    expect(remote.mock.calls[2][1]?.body).toEqual(remote.mock.calls[0][1]?.body);
+    expect(remote.mock.calls[4][0]).toContain("pages/" + page + "/markdown");
+    const content = String(remote.mock.calls[4][1]?.body);
+    expect(content).toContain("## New");
+    expect(content).not.toContain("private draft");
+    expect(connection().rows).toEqual([]);
+  });
+
+  it("looks up the page again after a lost creation response", async () => {
+    remote.mockResolvedValueOnce(ok({ results: [] })).mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce(ok({ results: [{ id: page }] })).mockResolvedValueOnce(ok({})).mockResolvedValueOnce(ok({}));
+    await setNotionSync("syncProgram", true);
+    await flush();
+    expect(connection().programHash).toBe("");
+    await flush(3000);
+    expect(connection().programHash).toBeTruthy();
+    expect(remote.mock.calls.filter(([url]) => String(url).endsWith("/pages"))).toHaveLength(1);
+    expect(remote.mock.calls[4][0]).toContain("pages/" + page + "/markdown");
+  });
+
+  it("keeps workout delivery running when Notion rejects the program", async () => {
+    update(d => { d.sessions.push({ ...createSession("2026-03-10", null, "manual"), id: "one", note: "done" }); });
+    remote.mockResolvedValueOnce(new Response("", { status: 400 }))
+      .mockResolvedValueOnce(ok({ results: [] })).mockResolvedValueOnce(ok({}));
+    await setNotionSync("syncProgram", true);
+    await flush();
+    await flush(1100);
+    expect(connection()).toMatchObject({ programHash: "", rows: [{ id: "one" }] });
+    await flush(1100);
+    expect(remote).toHaveBeenCalledTimes(3);
   });
 });

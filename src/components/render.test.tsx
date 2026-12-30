@@ -88,10 +88,14 @@ describe("initial view rendering", () => {
     expect(html).toContain('role="tabpanel"');
     expect(html).toContain("aria-controls=");
   });
-  it("shows optional Notion pairing and setup in both settings languages", () => {
-    for (const [lang, label] of [["fr", "Connecter cet appareil"], ["en", "Connect this device"]] as const) {
+  it("keeps Notion in a separate Sync tab in both languages", () => {
+    for (const [lang, tab, label] of [["fr", "Synchro", "Connecter cet appareil"], ["en", "Sync", "Connect this device"]] as const) {
       update(d => { d.settings.lang = lang; });
-      const html = renderToStaticMarkup(<ToolsView data={getData()} section="reglages" setSection={vi.fn()} />);
+      const settings = renderToStaticMarkup(<ToolsView data={getData()} section="reglages" setSection={vi.fn()} />);
+      expect(settings).toContain(`>${tab}</button>`);
+      expect(settings).not.toContain("Notion");
+      expect(settings).not.toContain('type="password"');
+      const html = renderToStaticMarkup(<ToolsView data={getData()} section="synchro" setSection={vi.fn()} />);
       expect(html).toContain(label);
       expect(html).toContain("LightGym ID");
       expect(html).toContain('type="password"');

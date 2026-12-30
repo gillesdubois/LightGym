@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { connectDatabase, writeNotionSession } from "./notionApi";
+import { connectDatabase, writeNotionPage } from "./notionApi";
 
 const database = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 const source = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
@@ -43,21 +43,21 @@ describe("direct Notion connection", () => {
   it("creates and updates workout pages by stable session ID", async () => {
     const workout = { title: "Test", markdown: "Squat 4,4,4" };
     remote.mockResolvedValueOnce(ok({ results: [] })).mockResolvedValueOnce(ok({}));
-    await writeNotionSession(token, source, "s", workout);
+    await writeNotionPage(token, source, "s", workout);
     expect(payload(1)).toMatchObject({ parent: { data_source_id: source }, markdown: workout.markdown });
     remote.mockResolvedValueOnce(ok({ results: [{ id: page }] })).mockResolvedValueOnce(ok({})).mockResolvedValueOnce(ok({}));
-    await writeNotionSession(token, source, "s", { ...workout, markdown: "Squat 4,4,5" });
+    await writeNotionPage(token, source, "s", { ...workout, markdown: "Squat 4,4,5" });
     expect(payload(4).replace_content.new_str).toBe("Squat 4,4,5");
   });
 
   it("archives matching pages and rejects ambiguous matches", async () => {
     remote.mockResolvedValueOnce(ok({ results: [{ id: page }] })).mockResolvedValueOnce(ok({}));
-    await writeNotionSession(token, source, "s");
+    await writeNotionPage(token, source, "s");
     expect(payload(1)).toEqual({ in_trash: true });
     remote.mockResolvedValueOnce(ok({ results: [] }));
-    await writeNotionSession(token, source, "s");
+    await writeNotionPage(token, source, "s");
     remote.mockResolvedValueOnce(ok({ results: [{ id: page }, { id: page }] }));
-    await expect(writeNotionSession(token, source, "s")).rejects.toThrow("duplicate");
+    await expect(writeNotionPage(token, source, "s")).rejects.toThrow("duplicate");
   });
 
   it.each([[401, "token"], [403, "access"], [404, "access"], [429, "busy"], [503, "temporary"]] as const)(

@@ -13,9 +13,8 @@ import { EXAMPLE_PROGRAM, parseProgram } from "../lib/program";
 import { allMarkdown, applyImport, buildPrompt, type ImportChoice, isEmpty, sessionLines, weekMarkdown } from "../lib/sessions";
 import { type Data, type LangSetting, clearDraft, getRecovery, migrate, readBackup, replaceAll, requestPersistence, saveRecovery, uid, update, useDraft } from "../lib/store";
 
-export type ToolSection = "bilan" | "import" | "programme" | "sauvegarde" | "reglages";
-
-const SECTIONS: ToolSection[] = ["bilan", "import", "programme", "sauvegarde", "reglages"];
+const SECTIONS = ["bilan", "import", "programme", "sauvegarde", "synchro", "reglages"] as const;
+export type ToolSection = typeof SECTIONS[number];
 
 export default function ToolsView({ data, section, setSection }: { data: Data; section: ToolSection; setSection: (s: ToolSection) => void }) {
   const t = useT();
@@ -26,7 +25,8 @@ export default function ToolsView({ data, section, setSection }: { data: Data; s
       {section === "import" && <Import data={data} />}
       {section === "programme" && <Program data={data} />}
       {section === "sauvegarde" && <Backup data={data} />}
-      {section === "reglages" && <><Settings data={data} /><NotionSettings /></>}
+      {section === "synchro" && <NotionSettings />}
+      {section === "reglages" && <Settings data={data} />}
       </Tabs>
     </div>
   );

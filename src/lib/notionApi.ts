@@ -43,25 +43,25 @@ export async function connectDatabase(database: string, token: string) {
   return { source, name: db.title.map(t => t.plain_text).join("") || db.data_sources[0].name || id };
 }
 
-interface Workout { title: string; markdown: string }
+interface PageContent { title: string; markdown: string }
 
-export async function writeNotionSession(token: string, source: string, id: string, workout?: Workout) {
+export async function writeNotionPage(token: string, source: string, id: string, content?: PageContent) {
   const found = await notion<{ results: { id: string }[] }>(token, "data_sources/" + databaseId(source) + "/query", "POST", {
     filter: { property: "LightGym ID", rich_text: { equals: id } }, page_size: 2,
   });
   if (found.results.length > 1) throw new Error("duplicate");
   const page = found.results[0];
   const path = page ? "pages/" + databaseId(page.id) : "";
-  if (!workout) {
+  if (!content) {
     if (page) await notion(token, path, "PATCH", { in_trash: true });
     return;
   }
   const richText = (content: string) => [{ type: "text", text: { content } }];
-  const properties = { title: { title: richText(workout.title) }, "LightGym ID": { rich_text: richText(id) } };
+  const properties = { title: { title: richText(content.title) }, "LightGym ID": { rich_text: richText(id) } };
   if (page) {
     await notion(token, path, "PATCH", { properties });
-    await notion(token, path + "/markdown", "PATCH", { type: "replace_content", replace_content: { new_str: workout.markdown } });
+    await notion(token, path + "/markdown", "PATCH", { type: "replace_content", replace_content: { new_str: content.markdown } });
   } else {
-    await notion(token, "pages", "POST", { parent: { type: "data_source_id", data_source_id: source }, properties, markdown: workout.markdown });
+    await notion(token, "pages", "POST", { parent: { type: "data_source_id", data_source_id: source }, properties, markdown: content.markdown });
   }
 }

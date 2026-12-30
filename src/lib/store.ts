@@ -50,6 +50,7 @@ export interface Data {
   sessions: Session[];
   plan: PlanItem[];
   programText: string;
+  programUpdatedAt?: number;
   context: string;
   /** Demande du prompt de bilan ; null = demande par défaut dans la langue de l'interface. */
   question: string | null;
@@ -124,6 +125,7 @@ export function migrate(raw: unknown): Data {
       .filter((p) => p.date && p.templateId)
       .map((p) => ({ id: p.id || uid(), date: p.date!, templateId: p.templateId!, title: p.title ?? "" })),
     programText: typeof d.programText === "string" ? d.programText : base.programText,
+    programUpdatedAt: validNumber(d.programUpdatedAt, 0) ? d.programUpdatedAt : undefined,
     context: typeof d.context === "string" ? d.context : base.context,
     question: typeof d.question === "string" ? d.question : null,
     settings: {
@@ -168,6 +170,7 @@ function persist() {
 export function update(fn: (draft: Data) => void): void {
   const draft = structuredClone(data);
   fn(draft);
+  if (draft.programText !== data.programText) draft.programUpdatedAt = draft.programText.trim() ? Date.now() : undefined;
   data = draft;
   persist();
   listeners.forEach((l) => l());
@@ -232,7 +235,7 @@ export function readBackup(raw: unknown): Data {
   const date = (v: unknown) => str(v) && /^\d{4}-\d{2}-\d{2}$/.test(v as string) && !Number.isNaN(Date.parse(v as string)) && new Date(v as string).toISOString().slice(0, 10) === v;
   fields(d, ["programText", "context"], str);
   fields(d, ["question", "activeId"], v => v === null || str(v));
-  fields(d, ["lastExportAt"], num);
+  fields(d, ["lastExportAt", "programUpdatedAt"], num);
   fields(d, ["aliases", "drafts"], v => isRecord(v) && Object.values(v).every(str));
   if (d.settings !== undefined) {
     if (!isRecord(d.settings)) fail();

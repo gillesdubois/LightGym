@@ -1,11 +1,12 @@
-import { connectDatabase, writeNotionSession } from "./notionApi";
+import { connectDatabase, writeNotionPage } from "./notionApi";
 import { useSyncExternalStore } from "react";
 import { fmtClock, type Lang } from "./dates";
 import { DICTS, resolveLang } from "./i18n";
 import { isEmpty, sessionMarkdown } from "./sessions";
-import { getData, getSaveFailed, subscribeData, type Session } from "./store";
+import { getData, getSaveFailed, subscribeData, type Data, type Session } from "./store";
 
 const storageKey = "lightgym:notion:v1";
+const programId = "lightgym:current-program";
 const disconnectMarker = "disconnect";
 const errors = ["token", "database", "schema", "access", "busy", "temporary", "invalid", "duplicate", "storage", "browser"] as const;
 type Failure = typeof errors[number];
@@ -17,12 +18,17 @@ interface Connection {
   lang: Lang;
   ignored: string[];
   rows: Row[];
+  syncSessions?: boolean; // Existing connections send workouts only.
+  syncProgram?: boolean;
+  programHash?: string;
   lastSync?: number;
 }
 type Summary = { id: string; title: string };
 interface Status {
   connection: Connection | null;
-  pending: number;
+  pendingSessions: number;
+  programPending: boolean;
+  programError?: { hash: string; code: Failure };
   history: number;
   review: Summary[];
   error?: Failure;
@@ -30,7 +36,8 @@ interface Status {
   offline: boolean;
 }
 
-let status: Status = { connection: null, pending: 0, history: 0, review: [], sending: false, offline: false };
+const disconnected: Status = { connection: null, pendingSessions: 0, programPending: false, history: 0, review: [], sending: false, offline: false, error: undefined, programError: undefined };
+let status = disconnected;
 const listeners = new Set<() => void>();
 function publish(change: Partial<Status>) {
   status = { ...status, ...change };
@@ -69,9 +76,24 @@ async function fingerprint(value: string) {
   return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
 }
 
-// Derive outstanding writes from the saved sessions and the last acknowledged
-// versions. Closing the PWA between a local save and a network call loses no work.
-export async function planNotion(c: Connection, sessions: Session[]) {
+// The program has its own acknowledgment. A reset or a session archive must
+// never move the program page to the trash.
+async function planProgram(c: Connection, data: Pick<Data, "programText" | "programUpdatedAt">) {
+  if (!c.syncProgram || !data.programText.trim()) return null;
+  const n = DICTS[c.lang].tools.notion;
+  const stamp = data.programUpdatedAt ? new Date(data.programUpdatedAt) : null;
+  const date = stamp && Number.isFinite(stamp.getTime()) ? stamp.toISOString().slice(0, 16).replace("T", " ") : "";
+  const markdown = (date ? `**${n.updated}** · ${date} UTC\n\n` : "") + data.programText;
+  const payload = { id: programId, title: n.pageTitle, markdown };
+  const hash = await fingerprint(JSON.stringify(payload));
+  return hash === c.programHash ? null : { payload, hash };
+}
+
+// Derive outstanding writes from saved data and the last acknowledged versions.
+export async function planNotion(c: Connection, sessions: Session[], data?: Pick<Data, "programText" | "programUpdatedAt">) {
+  if (sessions.some(s => s.id === programId) || c.rows.some(row => row.id === programId)) throw new Error("duplicate");
+  const program = data ? await planProgram(c, data) : null;
+  if (c.syncSessions === false) return { program, writes: [], archives: [], history: 0 };
   const rows = new Map(c.rows.map(row => [row.id, row]));
   const ignored = new Set(c.ignored);
   const archives = new Map(rows);
@@ -86,7 +108,7 @@ export async function planNotion(c: Connection, sessions: Session[]) {
     const hash = await fingerprint(JSON.stringify(payload));
     if (hash !== rows.get(session.id)?.hash) writes.push({ payload, hash });
   }
-  return { writes, archives: [...archives.values()], history };
+  return { program, writes, archives: [...archives.values()], history };
 }
 
 let timer: ReturnType<typeof setTimeout>;
@@ -122,30 +144,48 @@ async function syncOne() {
   const connection = load();
   const offline = !navigator.onLine;
   if (!connection) {
-    publish({ connection, offline, review: [], pending: 0, history: 0, sending: false, error: undefined });
+    publish({ ...disconnected, offline });
     if (localStorage.getItem(storageKey) === disconnectMarker) save(null);
     return;
   }
   if (getSaveFailed()) throw new Error("storage");
-  const sessions = getData().sessions;
-  const { writes, archives, history } = await planNotion(connection, sessions);
-  if (sessions !== getData().sessions) { schedule(); return; }
+  const data = getData();
+  const { program, writes, archives, history } = await planNotion(connection, data.sessions, data);
+  if (data !== getData()) { schedule(); return; }
   const missing = new Set(archives.map(row => row.id));
-  const restored = connection.rows.filter(row => row.archive && !missing.has(row.id));
+  const restored = connection.syncSessions === false ? [] : connection.rows.filter(row => row.archive && !missing.has(row.id));
   if (restored.length) {
     for (const row of restored) row.archive = false;
     save(connection);
   }
   const review = archives.filter(row => !row.archive);
   const approved = archives.filter(row => row.archive);
-  publish({ connection, offline, history, review, pending: writes.length + approved.length });
+  const programError = status.programError?.hash === program?.hash ? status.programError : undefined;
+  const pendingSessions = writes.length + approved.length;
+  publish({ connection, offline, history, review, pendingSessions, programPending: !!program, programError });
   if (!connection.token) throw new Error("token");
-  if (offline || paused || (!writes.length && !approved.length)) return;
+  const sendProgram = program && !programError;
+  if (offline || paused || (!pendingSessions && !sendProgram)) return;
   if (retryAt > Date.now()) { schedule(retryAt - Date.now()); return; }
 
   publish({ sending: true });
   const write = writes[0];
-  if (write) {
+  if (sendProgram) {
+    // An interrupted update may have reached Notion even if no reply arrived.
+    connection.programHash = "";
+    save(connection);
+    try {
+      await writeNotionPage(connection.token, connection.source, programId, program.payload);
+    } catch (error) {
+      const code = failure(error);
+      if (code !== "invalid" && code !== "duplicate") throw error;
+      // A rejected program should not prevent completed workouts from syncing.
+      publish({ sending: false, programError: { hash: program.hash, code } });
+      schedule(1100);
+      return;
+    }
+    connection.programHash = program.hash;
+  } else if (write) {
     const { payload, hash } = write;
     let row = connection.rows.find(item => item.id === payload.id);
     if (!row) {
@@ -155,18 +195,19 @@ async function syncOne() {
     }
     row.hash = "";
     save(connection);
-    await writeNotionSession(connection.token, connection.source, payload.id, payload);
+    await writeNotionPage(connection.token, connection.source, payload.id, payload);
     Object.assign(row, { hash, title: payload.title, archive: false });
   } else {
     const row = approved[0];
     row.hash = "";
     save(connection);
-    await writeNotionSession(connection.token, connection.source, row.id);
+    await writeNotionPage(connection.token, connection.source, row.id);
     connection.rows = connection.rows.filter(item => item.id !== row.id);
   }
   connection.lastSync = Date.now();
   save(connection);
-  publish({ connection, sending: false, error: undefined });
+  publish({ connection, sending: false, error: undefined, programPending: !!program && !sendProgram,
+    pendingSessions: sendProgram ? pendingSessions : pendingSessions - 1 });
   retryDelay = 3000;
   retryAt = 0;
   schedule(1100);
@@ -176,8 +217,19 @@ export function retryNotion() {
   paused = false;
   retryAt = 0;
   retryDelay = 3000;
-  publish({ error: undefined });
+  publish({ error: undefined, programError: undefined });
   schedule(0);
+}
+
+export async function setNotionSync(key: "syncSessions" | "syncProgram", enabled: boolean) {
+  await locked(async () => {
+    const c = load();
+    if (!c) return;
+    c[key] = enabled;
+    save(c);
+    publish({ connection: c });
+    retryNotion();
+  });
 }
 
 export async function connectNotion(database: string, secret: string) {
@@ -211,7 +263,7 @@ export async function approveArchives(ids: string[]) {
   catch { publish({ error: "storage" }); return; }
   await locked(async () => {
     const c = load();
-    if (!c || getSaveFailed()) return;
+    if (!c || c.syncSessions === false || getSaveFailed()) return;
     const present = new Set(getData().sessions.filter(s => s.status === "live" || eligible(s)).map(s => s.id));
     for (const row of c.rows) if (ids.includes(row.id) && !present.has(row.id)) row.archive = true;
     save(c);
@@ -224,8 +276,7 @@ export async function disconnectNotion() {
     save(null);
     clearTimeout(timer);
     paused = false;
-    publish({ connection: null, error: undefined, pending: 0, history: 0, review: [], sending: false });
-
+    publish(disconnected);
   });
 }
 

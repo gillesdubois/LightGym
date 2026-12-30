@@ -65,7 +65,7 @@ The app reads the exercise name, load, number of sets, target range and your res
 
 ## Your data stays with you
 
-LightGym saves your training log in your device's browser. Connecting Notion is optional and sends a copy of completed workouts to the database you pair. You can export and restore a JSON backup from Tools → Backup, which is also how you move between devices. The app records the last export request and shows a reminder after at least five saved sessions when no export is recorded or the last one is at least seven days old. Check that the downloaded file is safely stored.
+LightGym saves your training log in your device's browser. Connecting Notion is optional and can send copies of completed workouts and your saved program to the database you pair. You can export and restore a JSON backup from Tools → Backup, which is also how you move between devices. The app records the last export request and shows a reminder after at least five saved sessions when no export is recorded or the last one is at least seven days old. Check that the downloaded file is safely stored.
 
 Backups are validated before restoration. Before replacement, erasure or an import that replaces sessions, the app keeps one local recovery copy, available in Tools → Backup. This copy protects against mistakes; an external JSON file is still needed if the browser clears its storage.
 
@@ -75,22 +75,24 @@ On iPhone or iPad, open the app in Safari, then Share → Add to Home Screen. It
 
 ## Optional Notion connection
 
-LightGym saves each workout locally first. Pair one logging device with a private Notion database to send completed workouts and later corrections. Each page contains the workout date, title, recorded exercises, activities and session notes, plus measured duration and effort when available. Drafts, the program and personal coaching context stay on your device.
+LightGym saves each workout locally first. Pair one logging device with a private Notion database to send completed workouts and later corrections. Each page contains the workout date, title, recorded exercises, activities and session notes, plus measured duration and effort when available. Program sync is a separate option. Drafts and personal coaching context stay on your device.
 
 ### Connect from the app
 
 1. Create a private, full-page Notion database with a single data source for your training log.
 2. In Notion, create an internal connection with **Read content**, **Insert content** and **Update content**. Add the connection to the training database and copy its token. [Notion authorization guide](https://developers.notion.com/guides/authorization/overview)
-3. In **Tools → Settings → Notion**, enter the database link or ID and the internal connection token. Select **Connect this device**. LightGym checks the database and adds a **LightGym ID** text column if needed. If you previously paired through Vercel, connect to the same database to resume pending work.
-4. New completed workouts sync automatically. **Send existing history** includes workouts that were already complete at pairing. In ChatGPT, authorize the Notion app separately to ask about your latest workout. Availability depends on your ChatGPT account and workspace. [ChatGPT Notion setup](https://help.openai.com/en/articles/12532955-notion-app-and-setup-in-chatgpt)
+3. In **Tools → Sync → Notion**, enter the database link or ID and the internal connection token. Select **Connect this device**. LightGym checks the database and adds a **LightGym ID** text column if needed. If you previously paired through Vercel, connect to the same database to resume pending work.
+4. New completed workouts sync automatically. **Send existing history** includes workouts that were already complete at pairing.
+5. Enable **Current program** to send the saved program immediately and update one page on each change. Existing connections keep their workout settings and require this one-time opt-in. The page uses the stable **LightGym ID** `lightgym:current-program` and includes the modification time for programs edited after this update. The full saved text, including any comments, is shared.
+6. In ChatGPT, authorize the Notion app separately. For example, ask it to compare **LightGym — Current program** (or **LightGym — Programme actuel** in French) with your recent workouts. Availability depends on your ChatGPT account and workspace. [ChatGPT Notion setup](https://help.openai.com/en/articles/12532955-notion-app-and-setup-in-chatgpt)
 
 The browser calls the Notion API directly. The token stays in this browser’s local storage between visits and is excluded from workout exports and recovery copies. Scripts running on the LightGym origin can read it. Use a trusted device and grant the connection access only to the training database. Disconnecting removes the token from this browser, including offline. Revoke the connection in Notion to invalidate its token across devices. [Notion browser API guidance](https://github.com/makenotion/notion-sdk-js#browser-usage)
 
 ### Daily use
 
-The menu shows the destination, pending count and last successful send. Offline changes resume when LightGym is open and online again. Sync uses HTTPS and a browser with Web Locks support, including recent Safari. Use one device as the writer for each training log. The export language is the interface language at pairing.
+The Sync tab shows the destination, status for workouts and program, and last successful send. **Sync now** checks for pending changes and retries errors. You can pause either category independently. Resuming sends outstanding changes. Clearing the local program or disabling program sync leaves the last Notion copy in place. Offline changes resume when LightGym is open and online again. Sync uses HTTPS and a browser with Web Locks support, including recent Safari. Use one device as the writer for each training log. The export language is the interface language at pairing.
 
-Edit workout results in LightGym. An update replaces the corresponding Notion page body. Deleting a session in its editor moves its linked page to Notion's trash. After a restore, bulk import or local reset, the Notion menu lists removed workouts for review before archiving their pages. **Disconnect** stops sending on that device and clears its sync progress. Existing Notion pages and local workouts are preserved. Sending history after reconnecting matches existing pages by LightGym ID.
+Edit the program and workout results in LightGym. Updates replace the corresponding Notion page body. Edits in Notion do not flow back to LightGym. Deleting a session in its editor moves its linked page to Notion's trash. After a restore, bulk import or local reset, the Notion menu lists removed workouts for review before archiving their pages. **Disconnect** stops sending on that device and clears its sync progress. Existing Notion pages and local workouts are preserved. Sending history after reconnecting matches existing pages by LightGym ID.
 
 ## English or French
 
