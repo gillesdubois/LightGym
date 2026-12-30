@@ -3,12 +3,12 @@ import { useSyncExternalStore } from "react";
 import { fmtClock, type Lang } from "./dates";
 import { DICTS, resolveLang } from "./i18n";
 import { isEmpty, sessionMarkdown } from "./sessions";
-import { getData, getSaveFailed, subscribeData, type Data, type Session } from "./store";
+import { fingerprint, programId, programKey, programSnapshot, reconcileProgram, type ProgramChoice, type ProgramReview } from "./notionProgram";
+import { getData, getSaveFailed, hasProgramDraft, subscribeData, type Data, type Session } from "./store";
 
 const storageKey = "lightgym:notion:v1";
-const programId = "lightgym:current-program";
 const disconnectMarker = "disconnect";
-const errors = ["token", "database", "schema", "access", "busy", "temporary", "invalid", "duplicate", "storage", "browser"] as const;
+const errors = ["token", "database", "schema", "access", "busy", "temporary", "invalid", "invalidProgram", "incomplete", "duplicate", "storage", "browser"] as const;
 type Failure = typeof errors[number];
 type Row = { id: string; title: string; hash: string; archive: boolean };
 interface Connection {
@@ -20,7 +20,10 @@ interface Connection {
   rows: Row[];
   syncSessions?: boolean; // Existing connections send workouts only.
   syncProgram?: boolean;
+  twoWay?: boolean;
   programHash?: string;
+  programBase?: string;
+  programSyncAt?: number;
   lastSync?: number;
 }
 type Summary = { id: string; title: string };
@@ -28,6 +31,7 @@ interface Status {
   connection: Connection | null;
   pendingSessions: number;
   programPending: boolean;
+  programReview?: ProgramReview;
   programError?: { hash: string; code: Failure };
   history: number;
   review: Summary[];
@@ -36,7 +40,7 @@ interface Status {
   offline: boolean;
 }
 
-const disconnected: Status = { connection: null, pendingSessions: 0, programPending: false, history: 0, review: [], sending: false, offline: false, error: undefined, programError: undefined };
+const disconnected: Status = { connection: null, pendingSessions: 0, programPending: false, history: 0, review: [], sending: false, offline: false, error: undefined, programError: undefined, programReview: undefined };
 let status = disconnected;
 const listeners = new Set<() => void>();
 function publish(change: Partial<Status>) {
@@ -71,22 +75,12 @@ function projection(s: Session, lang: Lang) {
   return { id: s.id, title: [s.date, s.title].filter(Boolean).join(" — "), markdown };
 }
 
-async function fingerprint(value: string) {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
-}
-
 // The program has its own acknowledgment. A reset or a session archive must
 // never move the program page to the trash.
 async function planProgram(c: Connection, data: Pick<Data, "programText" | "programUpdatedAt">) {
   if (!c.syncProgram || !data.programText.trim()) return null;
-  const n = DICTS[c.lang].tools.notion;
-  const stamp = data.programUpdatedAt ? new Date(data.programUpdatedAt) : null;
-  const date = stamp && Number.isFinite(stamp.getTime()) ? stamp.toISOString().slice(0, 16).replace("T", " ") : "";
-  const markdown = (date ? `**${n.updated}** · ${date} UTC\n\n` : "") + data.programText;
-  const payload = { id: programId, title: n.pageTitle, markdown };
-  const hash = await fingerprint(JSON.stringify(payload));
-  return hash === c.programHash ? null : { payload, hash };
+  const snapshot = await programSnapshot(c.lang, data);
+  return snapshot.hash === c.programHash ? null : snapshot;
 }
 
 // Derive outstanding writes from saved data and the last acknowledged versions.
@@ -115,9 +109,11 @@ let timer: ReturnType<typeof setTimeout>;
 let retryDelay = 3000;
 let retryAt = 0;
 let paused = false;
+// A session edit or draft keystroke must not trigger a Notion read.
+let checkedProgram: string | null = null;
 function schedule(delay = 200) {
   clearTimeout(timer);
-  timer = setTimeout(() => { void locked(syncOne); }, delay);
+  timer = setTimeout(() => { void locked(() => syncOne()); }, delay);
 }
 
 function failure(error: unknown): Failure {
@@ -140,7 +136,7 @@ async function locked(fn: () => Promise<void>) {
   }
 }
 
-async function syncOne() {
+async function syncOne(choice?: ProgramChoice) {
   const connection = load();
   const offline = !navigator.onLine;
   if (!connection) {
@@ -160,32 +156,67 @@ async function syncOne() {
   }
   const review = archives.filter(row => !row.archive);
   const approved = archives.filter(row => row.archive);
-  const programError = status.programError?.hash === program?.hash ? status.programError : undefined;
+  const twoWay = connection.syncProgram && connection.twoWay;
+  if (choice && (!twoWay || choice.review.source !== connection.source)) return;
+  const localHash = data.programText.trim() ? program?.hash ?? connection.programHash ?? "" : "";
+  const checkKey = connection.source + ":" + localHash;
+  const programReview = twoWay && status.programReview?.source === connection.source ? status.programReview : undefined;
+  const check = twoWay && (!!choice || checkedProgram !== checkKey || (programReview?.reason === "draft" && !hasProgramDraft(data)));
+  const programError = connection.syncProgram && status.programError?.hash === localHash ? status.programError : undefined;
   const pendingSessions = writes.length + approved.length;
-  publish({ connection, offline, history, review, pendingSessions, programPending: !!program, programError });
+  const sendProgram = !twoWay && !!program && !programError;
+  publish({ connection, offline, history, review, pendingSessions, programPending: !!(check || program), programError, programReview });
   if (!connection.token) throw new Error("token");
-  const sendProgram = program && !programError;
-  if (offline || paused || (!pendingSessions && !sendProgram)) return;
+  if (offline || paused || (!pendingSessions && !sendProgram && !check)) return;
   if (retryAt > Date.now()) { schedule(retryAt - Date.now()); return; }
 
   publish({ sending: true });
-  const write = writes[0];
-  if (sendProgram) {
-    // An interrupted update may have reached Notion even if no reply arrived.
-    connection.programHash = "";
-    save(connection);
+  if (check || sendProgram) {
     try {
-      await writeNotionPage(connection.token, connection.source, programId, program.payload);
+      if (check) {
+        const outcome = await reconcileProgram(connection, connection.token, data, choice);
+        if (outcome.kind === "stale") {
+          checkedProgram = null;
+          publish({ sending: false });
+          schedule();
+          return;
+        }
+        if (outcome.kind === "review") {
+          checkedProgram = checkKey;
+          publish({ sending: false, programReview: outcome.review, programError: undefined, error: undefined });
+          schedule(1100);
+          return;
+        }
+        connection.programHash = outcome.hash;
+        connection.programBase = outcome.base;
+        if (outcome.kind === "sent") connection.lastSync = Date.now();
+      } else if (program) {
+        // An interrupted update may have reached Notion even if no reply arrived.
+        connection.programHash = "";
+        save(connection);
+        await writeNotionPage(connection.token, connection.source, programId, program.payload);
+        connection.programHash = program.hash;
+        connection.programBase = await programKey(data.programText);
+        connection.lastSync = Date.now();
+      }
+      connection.programSyncAt = Date.now();
+      save(connection);
+      checkedProgram = check ? connection.source + ":" + connection.programHash : null;
+      publish({ connection, sending: false, programPending: false, programReview: undefined, programError: undefined, error: undefined });
+      retryDelay = 3000;
+      retryAt = 0;
     } catch (error) {
       const code = failure(error);
-      if (code !== "invalid" && code !== "duplicate") throw error;
-      // A rejected program should not prevent completed workouts from syncing.
-      publish({ sending: false, programError: { hash: program.hash, code } });
-      schedule(1100);
-      return;
+      if (!["invalid", "duplicate", "invalidProgram", "incomplete"].includes(code)) throw error;
+      checkedProgram = checkKey;
+      publish({ sending: false, error: undefined, programReview: undefined, programError: { hash: localHash, code } });
     }
-    connection.programHash = program.hash;
-  } else if (write) {
+    schedule(1100);
+    return;
+  }
+
+  const write = writes[0];
+  if (write) {
     const { payload, hash } = write;
     let row = connection.rows.find(item => item.id === payload.id);
     if (!row) {
@@ -206,14 +237,19 @@ async function syncOne() {
   }
   connection.lastSync = Date.now();
   save(connection);
-  publish({ connection, sending: false, error: undefined, programPending: !!program && !sendProgram,
-    pendingSessions: sendProgram ? pendingSessions : pendingSessions - 1 });
+  publish({ connection, sending: false, error: undefined, pendingSessions: pendingSessions - 1 });
   retryDelay = 3000;
   retryAt = 0;
   schedule(1100);
 }
 
+export async function resolveProgram(choice: ProgramChoice) {
+  if (status.programReview !== choice.review || status.sending || !navigator.onLine) return;
+  await locked(() => syncOne(choice));
+}
+
 export function retryNotion() {
+  checkedProgram = null;
   paused = false;
   retryAt = 0;
   retryDelay = 3000;
@@ -221,7 +257,7 @@ export function retryNotion() {
   schedule(0);
 }
 
-export async function setNotionSync(key: "syncSessions" | "syncProgram", enabled: boolean) {
+export async function setNotionSync(key: "syncSessions" | "syncProgram" | "twoWay", enabled: boolean) {
   await locked(async () => {
     const c = load();
     if (!c) return;
@@ -276,6 +312,7 @@ export async function disconnectNotion() {
     save(null);
     clearTimeout(timer);
     paused = false;
+    checkedProgram = null;
     publish(disconnected);
   });
 }
@@ -286,9 +323,10 @@ export function startNotion() {
     catch { publish({ error: "storage" }); }
   };
   subscribeData(wake);
-  window.addEventListener("online", wake);
+  const refresh = () => { checkedProgram = null; wake(); };
+  window.addEventListener("online", refresh);
   window.addEventListener("offline", wake);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   window.addEventListener("storage", event => {
     if (event.key === storageKey || event.key === null) {
       paused = false;

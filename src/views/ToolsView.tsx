@@ -1,3 +1,4 @@
+import { ProgramHistory } from "../components/ProgramVersions";
 import NotionSettings from "../components/NotionSettings";
 import Tabs from "../components/Tabs";
 import { useMemo, useState } from "react";
@@ -25,7 +26,7 @@ export default function ToolsView({ data, section, setSection }: { data: Data; s
       {section === "import" && <Import data={data} />}
       {section === "programme" && <Program data={data} />}
       {section === "sauvegarde" && <Backup data={data} />}
-      {section === "synchro" && <NotionSettings />}
+      {section === "synchro" && <><NotionSettings /><ProgramHistory /></>}
       {section === "reglages" && <Settings data={data} />}
       </Tabs>
     </div>
@@ -254,6 +255,7 @@ function Program({ data }: { data: Data }) {
         ))}
         {!parsed.templates.length && <span className="small">{pg.none}</span>}
       </section>
+      <ProgramHistory />
     </>
   );
 }

@@ -3,6 +3,7 @@ import { toast } from "../lib/device";
 import { DICTS, useT } from "../lib/i18n";
 import { approveArchives, connectNotion, disconnectNotion, includeHistory, retryNotion, setNotionSync, useNotion } from "../lib/notion";
 import { useData } from "../lib/store";
+import { ProgramConflict } from "./ProgramVersions";
 import { Confirm } from "./common";
 
 export default function NotionSettings() {
@@ -12,19 +13,24 @@ export default function NotionSettings() {
   const [database, setDatabase] = useState("");
   const [token, setToken] = useState("");
   const [connecting, setConnecting] = useState(false);
-  const [change, setChange] = useState<{ syncSessions?: boolean; syncProgram?: boolean } | null>(null);
+  const [change, setChange] = useState<{ syncSessions?: boolean; syncProgram?: boolean; twoWay?: boolean } | null>(null);
+  const [switching, setSwitching] = useState(false);
   const c = sync.connection;
-  const hasProgram = !!useData().programText.trim();
+  const data = useData();
+  const hasProgram = !!data.programText.trim();
   const sessions = change?.syncSessions ?? c?.syncSessions ?? true;
   const program = change?.syncProgram ?? c?.syncProgram ?? false;
+  const twoWay = change?.twoWay ?? c?.twoWay ?? false;
   const busy = sync.sending || change !== null;
-  const toggle = async (key: "syncSessions" | "syncProgram", enabled: boolean) => {
+  const toggle = async (key: "syncSessions" | "syncProgram" | "twoWay", enabled: boolean) => {
+    setSwitching(false);
     setChange({ [key]: enabled });
     try { await setNotionSync(key, enabled); } finally { setChange(null); }
   };
   const pairing = !c?.token || sync.error === "token" || sync.error === "access";
   const sessionState = !sessions ? n.off : sync.pendingSessions ? n.pending(sync.pendingSessions) : sync.review.length ? n.reviewNeeded : n.current;
-  const programState = !program ? n.off : !hasProgram ? n.empty : sync.programError ? n.reviewNeeded : sync.programPending ? n.waiting : n.current;
+  const programState = !program ? n.off : sync.programError || sync.programReview ? n.reviewNeeded
+    : sync.programPending ? n.waiting : !hasProgram ? n.empty : n.current;
   return (
     <section className="card notion">
       <div className="row between">
@@ -63,11 +69,32 @@ export default function NotionSettings() {
             <span className="small">{programState}</span>
           </label>
         </div>
-        <p className="small">{program && !hasProgram ? n.emptyHelp : n.programHelp}</p>
+        <fieldset className="sync-mode" disabled={busy}>
+          <legend>{n.mode}</legend>
+          <label><input type="radio" name="program-sync" checked={!twoWay}
+            onChange={() => program ? setSwitching(true) : void toggle("twoWay", false)} />
+            <span>{n.upload}</span><span className="small">LightGym → Notion</span></label>
+          <label><input type="radio" name="program-sync" checked={twoWay}
+            onChange={() => void toggle("twoWay", true)} />
+            <span>{n.both}</span><span className="small">LightGym ↔ Notion</span></label>
+        </fieldset>
+        {switching && <div className="stack">
+          <p className="warn">{n.switchWarning}</p>
+          <div className="row">
+            <button type="button" className="btn sm" disabled={busy} onClick={() => void toggle("twoWay", false)}>{n.switchConfirm}</button>
+            <button type="button" className="btn sm ghost" onClick={() => setSwitching(false)}>{t.common.cancel}</button>
+          </div>
+        </div>}
+        <p className="small">{!program ? n.enableProgram : twoWay ? n.bothHelp : !hasProgram ? n.emptyHelp : n.programHelp}</p>
+        {twoWay && program && <p className="small">{n.formatHelp}</p>}
+        {program && twoWay && sync.programReview && <ProgramConflict review={sync.programReview}
+          key={JSON.stringify(sync.programReview)} disabled={busy || sync.offline} />}
         {sync.programError && <p className="warn" role="alert">{n.program} · {n.errors[sync.programError.code]}</p>}
         <div role="status" className="small">
+          {program && twoWay && hasProgram && <p>{n.origin} · {data.programFromNotion ? "Notion" : "LightGym"}</p>}
+          {program && twoWay && c.programSyncAt && <p>{n.checked} {new Date(c.programSyncAt).toLocaleString(t.locale)}</p>}
           {n.last} · {c.lastSync ? new Date(c.lastSync).toLocaleString(t.locale) : n.never}
-          {sync.offline ? <p>{n.offline}</p> : sync.sending && <p>{n.sending}</p>}
+          {sync.offline ? <p>{n.offline}</p> : sync.sending && <p>{twoWay && sync.programPending ? n.reading : n.sending}</p>}
         </div>
         <button className="btn primary" disabled={busy || sync.offline || (!sessions && !program)}
           onClick={() => { retryNotion(); toast(n.requested); }}>

@@ -83,7 +83,7 @@ describe("Notion program delivery", () => {
     remote.mockReset();
     vi.stubGlobal("fetch", remote);
     vi.stubGlobal("navigator", { onLine: true, locks: {
-      request: (_key: string, fn: () => Promise<void>) => (lock = fn()),
+      request: (name: string, fn: (lock: Lock) => Promise<void>) => (lock = fn({ name, mode: "exclusive" })),
     } });
     const values = new Map<string, string>();
     vi.stubGlobal("localStorage", {
@@ -127,6 +127,48 @@ describe("Notion program delivery", () => {
     expect(content).toContain("## New");
     expect(content).not.toContain("private draft");
     expect(connection().rows).toEqual([]);
+  });
+
+  it("pulls after an offline edit without echoing it to Notion or checking each draft", async () => {
+    const original = "## Core\n- Plank [30s]";
+    const next = original.replace("30s", "45s");
+    update(d => { d.programText = original; });
+    await setNotionSync("twoWay", true);
+    remote.mockResolvedValueOnce(ok({ results: [{ id: page }] })).mockResolvedValueOnce(ok({ markdown: original }));
+    await setNotionSync("syncProgram", true);
+    await flush();
+    expect(connection()).toMatchObject({ twoWay: true, syncProgram: true });
+    expect(connection().programBase).toBeTruthy();
+    Object.assign(navigator, { onLine: false });
+    retryNotion();
+    await flush();
+    expect(remote).toHaveBeenCalledTimes(2);
+    Object.assign(navigator, { onLine: true });
+    remote.mockResolvedValueOnce(ok({ results: [{ id: page }] })).mockResolvedValueOnce(ok({ markdown: next }));
+    retryNotion();
+    await flush();
+    expect(getData().programText).toBe(next);
+    update(d => { d.drafts.program = JSON.stringify("unsaved"); });
+    await flush(1100);
+    expect(remote).toHaveBeenCalledTimes(4);
+    expect(connection().rows).toEqual([]);
+  });
+
+  it("does not block workout uploads on a program conflict", async () => {
+    update(d => {
+      d.programText = "## Core\n- Plank [30s]";
+      d.sessions.push({ ...createSession("2026-03-10", null, "manual"), id: "one", note: "done" });
+    });
+    await setNotionSync("twoWay", true);
+    remote.mockResolvedValueOnce(ok({ results: [{ id: page }] })).mockResolvedValueOnce(ok({ markdown: "## Core\n- Plank [45s]" }))
+      .mockResolvedValueOnce(ok({ results: [] })).mockResolvedValueOnce(ok({}));
+    await setNotionSync("syncProgram", true);
+    await flush();
+    await flush(1100);
+    expect(connection().rows).toMatchObject([{ id: "one" }]);
+    expect(connection().programBase).toBeUndefined();
+    expect(getData().programText).toContain("30s");
+    expect(remote).toHaveBeenCalledTimes(4);
   });
 
   it("looks up the page again after a lost creation response", async () => {

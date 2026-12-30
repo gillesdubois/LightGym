@@ -3,7 +3,7 @@ import { useState } from "react";
 import { toast } from "../lib/device";
 import { useT } from "../lib/i18n";
 import { parseDuration, parseProgram, replaceProgramBlock } from "../lib/program";
-import { type Block, type Data, update, useDraft } from "../lib/store";
+import { type Block, type Data, hasProgramDraft, update, useDraft } from "../lib/store";
 import { Confirm } from "./common";
 
 export default function AdaptBlock({ block, sessionId, data, onApply }: { block: Block; sessionId: string; data: Data; onApply: (id: string) => void }) {
@@ -17,8 +17,7 @@ export default function AdaptBlock({ block, sessionId, data, onApply }: { block:
   const field = (key: string) => fields[key] ?? initial[key] ?? "";
   const change = (key: string, value: string) => setFields(current => ({ ...current, [key]: value }));
   const templates = parseProgram(data.programText, data.settings).templates;
-  let dirtyProgram = false;
-  try { dirtyProgram = data.drafts.program !== undefined && JSON.parse(data.drafts.program) !== data.programText; } catch { dirtyProgram = true; }
+  const dirtyProgram = hasProgramDraft(data);
   const sets = Number(field("sets")), rest = Number(field("rest"));
   const valid = Number.isInteger(sets) && sets >= Math.max(1, block.values.length + 1) && sets <= 100 && Number.isFinite(rest) && rest >= 0 && rest <= 86400
     && block.exos.every((_, i) => field(`name${i}`).trim() && (block.kind !== "timed" || parseDuration(field(`target${i}`))));

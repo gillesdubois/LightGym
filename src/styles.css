@@ -573,3 +573,19 @@ details > .grid2 { margin-top: .75rem; }
   .app:has(.session-editor) .toast { top: 0; -webkit-line-clamp: 1; }
   .view:has(> .session-editor) + .restbar { margin-block: 2px; padding-block: 4px; }
 }
+
+/* Program sync and local versions */
+.sync-mode { display: grid; gap: 5px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.sync-mode legend { font-weight: 600; font-size: 14px; padding: 0; }
+.sync-mode label { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 15px; }
+.sync-mode .small { margin-left: auto; white-space: nowrap; }
+@media (max-width: 370px) {
+  .sync-mode label { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; }
+  .sync-mode input { grid-row: span 2; }
+  .sync-mode .small { margin-left: 0; }
+}
+.sync-mode input { margin: 0; accent-color: var(--accent); width: 18px; height: 18px; }
+.program-versions { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.program-versions details { min-width: 0; }
+.program-versions pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 42vh; overflow-y: auto; font: 13px/1.6 var(--f-mono); background: var(--paper); padding: 8px; border-radius: 6px; margin: 6px 0; }
+.program-versions .changed { background: var(--warn-soft); color: var(--warn); font-weight: 700; }

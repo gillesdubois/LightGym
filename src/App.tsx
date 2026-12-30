@@ -1,3 +1,4 @@
+import { useNotion } from "./lib/notion";
 import TimerReturnBanner from "./components/TimerReturnBanner";
 import { cancelSessionTimers } from "./lib/timers";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -53,6 +54,7 @@ export default function App() {
   const [preview, setPreview] = useState<{ p: Preview; from: Tab } | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const msg = useToast();
+  const sync = useNotion();
   const wake = useWakeState();
 
   useEffect(() => {
@@ -127,6 +129,8 @@ export default function App() {
 
       <TimerReturnBanner nav={nav} tab={tab} activeId={data.activeId} />
       <main className="view" ref={mainRef}>
+        {(tab === "today" || (tab === "outils" && section === "programme")) && (sync.programReview || sync.programError) &&
+          <button type="button" className="btn warn" onClick={() => go("outils", { section: "synchro" })}>{t.tools.notion.attention}</button>}
         {tab === "today" && <TodayView data={data} nav={nav} />}
         {tab === "seance" && (
           <SessionView

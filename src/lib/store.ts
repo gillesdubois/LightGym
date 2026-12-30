@@ -51,6 +51,8 @@ export interface Data {
   plan: PlanItem[];
   programText: string;
   programUpdatedAt?: number;
+  programFromNotion?: boolean;
+  programHistory: ProgramVersion[];
   context: string;
   /** Demande du prompt de bilan ; null = demande par défaut dans la langue de l'interface. */
   question: string | null;
@@ -61,6 +63,9 @@ export interface Data {
   lastExportAt?: number;
 }
 
+export interface ProgramVersion { text: string; at: number; fromNotion: boolean }
+const historyLimit = 10;
+
 const KEY = "lightgym:v1";
 
 export const DEFAULT_SETTINGS: Settings = { defaultRest: 90, skillRest: 150, targetMinutes: 40, lang: "auto" };
@@ -70,6 +75,7 @@ const emptyData = (): Data => ({
   sessions: [],
   plan: [],
   programText: "",
+  programHistory: [],
   context: "",
   question: null,
   settings: { ...DEFAULT_SETTINGS },
@@ -126,6 +132,8 @@ export function migrate(raw: unknown): Data {
       .map((p) => ({ id: p.id || uid(), date: p.date!, templateId: p.templateId!, title: p.title ?? "" })),
     programText: typeof d.programText === "string" ? d.programText : base.programText,
     programUpdatedAt: validNumber(d.programUpdatedAt, 0) ? d.programUpdatedAt : undefined,
+    programFromNotion: d.programFromNotion === true,
+    programHistory: arr<ProgramVersion>(d.programHistory).filter(isProgramVersion).slice(0, historyLimit),
     context: typeof d.context === "string" ? d.context : base.context,
     question: typeof d.question === "string" ? d.question : null,
     settings: {
@@ -167,10 +175,39 @@ function persist() {
   }
 }
 
+function recordProgramChange(draft: Data, fromNotion = false, at = Date.now()) {
+  if (draft.programText === data.programText) return;
+  if (data.programText.trim()) {
+    draft.programHistory.unshift({ text: data.programText, at: data.programUpdatedAt ?? Date.now(), fromNotion: !!data.programFromNotion });
+    draft.programHistory = draft.programHistory.slice(0, historyLimit);
+  }
+  draft.programUpdatedAt = draft.programText.trim() ? at : undefined;
+  draft.programFromNotion = fromNotion;
+}
+
+export function hasProgramDraft(d: Data) {
+  try { return d.drafts.program !== undefined && JSON.parse(d.drafts.program) !== d.programText; }
+  catch { return true; }
+}
+
+// Imports and restores must persist the previous version before replacing it in memory.
+export function replaceSavedProgram(text: string, fromNotion = false, at?: number) {
+  if (hasProgramDraft(data) || saveFailed) return false;
+  const draft = structuredClone(data);
+  draft.programText = text;
+  delete draft.drafts.program;
+  recordProgramChange(draft, fromNotion, at);
+  try { localStorage.setItem(KEY, JSON.stringify(draft)); }
+  catch { return false; }
+  data = draft;
+  listeners.forEach(l => l());
+  return true;
+}
+
 export function update(fn: (draft: Data) => void): void {
   const draft = structuredClone(data);
   fn(draft);
-  if (draft.programText !== data.programText) draft.programUpdatedAt = draft.programText.trim() ? Date.now() : undefined;
+  recordProgramChange(draft);
   data = draft;
   persist();
   listeners.forEach((l) => l());
@@ -218,6 +255,9 @@ export async function requestPersistence(): Promise<boolean | null> {
 
 function isRecord(x: unknown): x is Record<string, unknown> { return !!x && typeof x === "object" && !Array.isArray(x); }
 function validNumber(x: unknown, min: number): x is number { return typeof x === "number" && Number.isFinite(x) && x >= min; }
+function isProgramVersion(v: unknown): v is ProgramVersion {
+  return isRecord(v) && typeof v.text === "string" && validNumber(v.at, 0) && typeof v.fromNotion === "boolean";
+}
 function stringRecord(x: unknown): Record<string, string> { return isRecord(x) ? Object.fromEntries(Object.entries(x).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {}; }
 
 /** Validate provided fields, while accepting missing fields in older backups. */
@@ -236,6 +276,8 @@ export function readBackup(raw: unknown): Data {
   fields(d, ["programText", "context"], str);
   fields(d, ["question", "activeId"], v => v === null || str(v));
   fields(d, ["lastExportAt", "programUpdatedAt"], num);
+  fields(d, ["programFromNotion"], v => typeof v === "boolean");
+  fields(d, ["programHistory"], v => Array.isArray(v) && v.every(isProgramVersion));
   fields(d, ["aliases", "drafts"], v => isRecord(v) && Object.values(v).every(str));
   if (d.settings !== undefined) {
     if (!isRecord(d.settings)) fail();

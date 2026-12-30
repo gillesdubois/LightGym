@@ -45,23 +45,61 @@ export async function connectDatabase(database: string, token: string) {
 
 interface PageContent { title: string; markdown: string }
 
-export async function writeNotionPage(token: string, source: string, id: string, content?: PageContent) {
-  const found = await notion<{ results: { id: string }[] }>(token, "data_sources/" + databaseId(source) + "/query", "POST", {
+interface PageRef { id: string; last_edited_time?: string }
+
+export async function findNotionPage(token: string, source: string, id: string) {
+  const found = await notion<{ results: PageRef[] }>(token, "data_sources/" + databaseId(source) + "/query", "POST", {
     filter: { property: "LightGym ID", rich_text: { equals: id } }, page_size: 2,
   });
   if (found.results.length > 1) throw new Error("duplicate");
-  const page = found.results[0];
+  return found.results[0] ?? null;
+}
+
+function propertiesFor(id: string, content: PageContent) {
+  const richText = (content: string) => [{ type: "text", text: { content } }];
+  return { title: { title: richText(content.title) }, "LightGym ID": { rich_text: richText(id) } };
+}
+
+export async function createNotionPage(token: string, source: string, id: string, content: PageContent) {
+  return notion<PageRef>(token, "pages", "POST", {
+    parent: { type: "data_source_id", data_source_id: source }, properties: propertiesFor(id, content), markdown: content.markdown,
+  });
+}
+
+export async function writeNotionPage(token: string, source: string, id: string, content?: PageContent) {
+  const page = await findNotionPage(token, source, id);
   const path = page ? "pages/" + databaseId(page.id) : "";
   if (!content) {
     if (page) await notion(token, path, "PATCH", { in_trash: true });
     return;
   }
-  const richText = (content: string) => [{ type: "text", text: { content } }];
-  const properties = { title: { title: richText(content.title) }, "LightGym ID": { rich_text: richText(id) } };
   if (page) {
+    const properties = propertiesFor(id, content);
     await notion(token, path, "PATCH", { properties });
     await notion(token, path + "/markdown", "PATCH", { type: "replace_content", replace_content: { new_str: content.markdown } });
   } else {
-    await notion(token, "pages", "POST", { parent: { type: "data_source_id", data_source_id: source }, properties, markdown: content.markdown });
+    await createNotionPage(token, source, id, content);
   }
+}
+
+interface MarkdownPage { markdown: string; truncated?: boolean; unknown_block_ids?: string[]; warnings?: unknown[] }
+
+function completeMarkdown(body: MarkdownPage) {
+  if (typeof body.markdown !== "string" || body.truncated || body.unknown_block_ids?.length || body.warnings?.length) {
+    throw new Error("incomplete");
+  }
+  return body.markdown;
+}
+
+export async function readNotionMarkdown(token: string, pageId: string) {
+  return completeMarkdown(await notion<MarkdownPage>(token, "pages/" + databaseId(pageId) + "/markdown"));
+}
+
+// Match the exact previously read body. A concurrent edit must not trigger a
+// fallback to unconditional replacement.
+export async function updateNotionMarkdown(token: string, pageId: string, before: string, after: string) {
+  const result = await notion<MarkdownPage>(token, "pages/" + databaseId(pageId) + "/markdown", "PATCH", {
+    type: "update_content", update_content: { content_updates: [{ old_str: before, new_str: after }] },
+  });
+  return completeMarkdown(result);
 }
