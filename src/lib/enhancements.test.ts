@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { exerciseKey, parseLine, parseTarget, parseValue, splitExercises } from "./parse";
-import { parseProgram, replaceProgramBlock, timedTotal } from "./program";
+import { parseProgram, replaceProgramBlock, timedTotal, withSetTime } from "./program";
 import { guidedSteps } from "../components/GuidedBlock";
 import { loadKey, progressPoints, unitsOf } from "./progress";
 import { adaptSessionBlock, createSession, exercisesOf, indexExercises, lastPerformance, resolveAlias, weeklySummary } from "./sessions";
@@ -44,6 +44,32 @@ describe("canonical durations", () => {
     const { templates } = parseProgram("## Holds\n- Plank 3x [30s]\nBlock | 4 rounds | rest 1:00\n- Side plank [45s]\n## Mobility\n- Wrists : 1:00\n- Ankles : 0:30 / side", settings);
     expect(templates[0].blocks.map(b => [b.kind, b.sets])).toEqual([["single", 3], ["single", 4]]);
     expect(templates[1].blocks[0].kind).toBe("timed");
+  });
+});
+
+describe("set timer results", () => {
+  const mixed = parseProgram("## Core\nSuperset | 3 rounds\n- Push-ups [8]\n- Plank [30sec]", settings).templates[0];
+  it("keeps the suggested reps alongside the measured time in both exercise histories", () => {
+    const session = createSession("2026-12-06", mixed);
+    const block = session.blocks[0];
+    const result = withSetTime(block, "", 1, 30);
+    expect(result).toBe("8/30s");
+    block.values.push(result);
+    expect(exercisesOf(session).map(e => [e.name, e.values[0].txt])).toEqual([["Push-ups", "8"], ["Plank", "30s"]]);
+  });
+  it("replaces only the timed value when a draft exists", () => {
+    expect(withSetTime(mixed.blocks[0], "7", 1, 30)).toBe("7/30s");
+    expect(withSetTime(mixed.blocks[0], "6/29s", 1, 26)).toBe("6/26s");
+  });
+  it("uses the upper rep target even when the timer comes first", () => {
+    const exos = [{ name: "Plank", target: "30s" }, { name: "Push-ups", target: "6-8 reps" }];
+    expect(withSetTime({ exos }, "", 0, 27)).toBe("27s/8");
+  });
+  it("leaves unmeasured timers empty and preserves earlier times", () => {
+    const exos = [{ name: "Hold", target: "15s" }, { name: "Plank", target: "30s" }];
+    const first = withSetTime({ exos }, "", 0, 13);
+    expect(first).toBe("13s/");
+    expect(withSetTime({ exos }, first, 1, 28)).toBe("13s/28s");
   });
 });
 

@@ -10,7 +10,7 @@ import { DAYS, dayLabel, fmtClock, todayISO } from "../lib/dates";
 import { releaseScreen, toast, unlockAudio } from "../lib/device";
 import { type Dict, useT } from "../lib/i18n";
 import { parseLine, parseTarget, parseValue } from "../lib/parse";
-import { type BlockDef, placeholderFor, timedSteps, timedTotal } from "../lib/program";
+import { type BlockDef, placeholderFor, timedSteps, timedTotal, withSetTime } from "../lib/program";
 import { isEmpty, lastPerformance, moveSession, pendingPlanOn } from "../lib/sessions";
 import { type Block, type Data, getData, getSaveFailed, type Session, update, useDraft } from "../lib/store";
 import { cancelSessionTimers, cancelSetTimer, guided, setTimer, startRest, stopRest, useTimers } from "../lib/timers";
@@ -418,13 +418,15 @@ function Editor({ data, nav, s }: { data: Data; nav: Nav; s: Session }) {
             </div>
             {b.exos.map((exo, j) => {
               const duration = parseTarget(exo.target);
-              return duration?.unit === "s" && duration.high > 0 ? <SetTimer key={`${j}:${exo.target}`} timerKey={`${s.id}:${b.id}:${j}`} seconds={duration.high} name={exo.name} onUse={seconds => setInputs(current => {
-                if (b.exos.length === 1) return { ...current, [b.id]: `${seconds}s` };
-                const values = (current[b.id] ?? "").split("/");
-                while (values.length < b.exos.length) values.push("");
-                values[j] = `${seconds}s`;
-                return { ...current, [b.id]: values.join("/") };
-              })} /> : null;
+              return duration?.unit === "s" && duration.high > 0 ? <SetTimer
+                key={`${j}:${exo.target}`}
+                timerKey={`${s.id}:${b.id}:${j}`}
+                seconds={duration.high}
+                name={exo.name}
+                onUse={seconds => setInputs(current => ({
+                  ...current, [b.id]: withSetTime(b, current[b.id] ?? "", j, seconds),
+                }))}
+              /> : null;
             })}
             <details onToggle={event => {
               const panel = event.currentTarget;

@@ -224,15 +224,30 @@ export function parseProgram(text: string, settings: ProgramSettings): { templat
   return { templates: templates.filter((t) => t.blocks.length), warnings };
 }
 
+function suggestedValue({ target }: ExoDef): string {
+  // Seulement les objectifs chiffrés : "8-10", "8-12s", "5-6 / jambe". Pas "3-4 km, allure facile".
+  const m = target.match(/^\s*(\d+(?:[.,]\d+)?)(?:\s*(?:-|–|à|to)\s*(\d+(?:[.,]\d+)?))?\s*(s|sec|reps?)?\s*(?:\/\s*(?:jambe|côté|cote|bras|leg|side|arm))?\s*$/i);
+  if (!m) return "";
+  return (m[2] ?? m[1]) + (m[3] && /^s/i.test(m[3]) ? "s" : "");
+}
+
 /** Valeur proposée par défaut pour une série : haut de l'objectif, en paire pour un superset. */
 export function placeholderFor(block: Pick<BlockDef, "exos">): string {
-  const parts = block.exos.map((e) => {
-    // Seulement les objectifs chiffrés : "8-10", "8-12s", "5-6 / jambe". Pas "3-4 km, allure facile".
-    const m = e.target.match(/^\s*(\d+(?:[.,]\d+)?)(?:\s*(?:-|–|à|to)\s*(\d+(?:[.,]\d+)?))?\s*(s|sec|reps?)?\s*(?:\/\s*(?:jambe|côté|cote|bras|leg|side|arm))?\s*$/i);
-    if (!m) return "";
-    return (m[2] ?? m[1]) + (m[3] && /^s/i.test(m[3]) ? "s" : "");
-  });
+  const parts = block.exos.map(suggestedValue);
   return parts.every(Boolean) ? parts.join("/") : "";
+}
+
+/** Sur une série vierge, reprendre les répétitions proposées sans anticiper les autres chronos. */
+export function withSetTime({ exos }: Pick<BlockDef, "exos">, draft: string, index: number, seconds: number): string {
+  const time = `${seconds}s`;
+  if (exos.length === 1) return time;
+  const parts = draft.trim() ? draft.split("/") : exos.map(exo => {
+    const value = suggestedValue(exo);
+    return value.endsWith("s") ? "" : value;
+  });
+  while (parts.length < exos.length) parts.push("");
+  parts[index] = time;
+  return parts.join("/");
 }
 
 const EXAMPLE_FR = `# Programme d'exemple
